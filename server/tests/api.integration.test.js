@@ -218,6 +218,10 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
       assert.equal(initialCase.mahasiswa.isDemo, false);
       assert.equal(initialCase.external.sksTotal, 0);
       assert.equal(initialCase.dosenWali.id, 4);
+      assert.equal(initialCase.ujianSessions.length, 0);
+      assert.equal(initialCase.majelis.dp1, null);
+      assert.match(initialCase.majelis.penguji_anggota?.name ?? '', /Arik Kurniawati/);
+      assert.notEqual(initialCase.majelis.penguji_anggota.id, initialCase.majelis.penguji_utama.id);
 
       await request(app).post(`/api/skripsi/${initialCase.id}/initiate`)
         .send({ jalur: 'Skripsi Reguler', dospemLainId: 5, topik: 'Topik mahasiswa baru' }).expect(422);
@@ -759,6 +763,7 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
       assert.equal(resetCase1.currentStage, 'INITIATION');
       assert.equal(resetCase1.stageStatus, 'ACTIVE');
       assert.equal(resetCase1.finalGrading.syncedSiakad, false);
+      assert.match(resetCase1.majelis.penguji_anggota?.name ?? '', /Arik Kurniawati/);
       const restored = resetRes.body.cases.find((item) => item.id === 3);
       assert.equal(restored.majelis.dp1.id, 6);
       assert.equal(Object.values(restored.majelis).filter(Boolean).length, 4);

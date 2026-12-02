@@ -354,7 +354,7 @@ export function getEnrichedCase(db, caseId) {
     dosenWali: mapUserSummary(dosenWaliRow),
     posisiWali: c.posisi_wali,
     posisiDosenWali: c.dospem_lain_id ? c.posisi_dosen_wali : null,
-    majelis: examPanel(db, c.dospem_lain_id ? c : {}),
+    majelis: examPanel(db, c.dospem_lain_id ? c : { ...c, ketua_penguji_id: null, dp2_id: null }),
     dospemLain: mapUserSummary(dospemLainRow, true),
     penguji: mapUserSummary(pengujiRow),
     topik: c.topik ?? '',

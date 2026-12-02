@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { hashRegisteredPassword, verifyPassword } from '../db/database.js';
+import { assignCaseExaminers } from '../db/examPanel.js';
 import { LECTURER_ROLES, VALID_ROLES, serializeUser } from '../utils/httpHelpers.js';
 
 import { createDemoToken } from '../utils/demoSession.js';
@@ -27,8 +28,9 @@ export function createAuthRouter(db) {
       INSERT INTO external_student_records (mahasiswa_id, nim, nama, dosen_wali_id)
       VALUES (?, ?, ?, ?)
     `).run(studentId, nim, name, advisorId);
-    db.prepare('INSERT INTO skripsi_cases (mahasiswa_id, dosen_wali_id) VALUES (?, ?)')
+    const skripsi = db.prepare('INSERT INTO skripsi_cases (mahasiswa_id, dosen_wali_id) VALUES (?, ?)')
       .run(studentId, advisorId);
+    assignCaseExaminers(db, skripsi.lastInsertRowid);
 
     return db.prepare('SELECT * FROM users WHERE id = ?').get(studentId);
   });

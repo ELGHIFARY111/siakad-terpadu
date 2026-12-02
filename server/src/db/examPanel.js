@@ -15,6 +15,30 @@ export function ensureExaminerPool(db) {
   }
 }
 
+export function assignCaseExaminers(db, caseId = null) {
+  db.prepare(`
+    UPDATE skripsi_cases AS c
+    SET penguji_id = (
+      SELECT id FROM users WHERE role = 'penguji'
+        AND id IS NOT c.dp1_id AND id IS NOT c.dp2_id
+      ORDER BY id LIMIT 1
+    )
+    WHERE (? IS NULL OR c.id = ?)
+      AND (c.penguji_id IS NULL OR c.penguji_id IN (c.dp1_id, c.dp2_id))
+  `).run(caseId, caseId);
+
+  db.prepare(`
+    UPDATE skripsi_cases AS c
+    SET penguji_anggota_id = (
+      SELECT id FROM users WHERE role = 'penguji'
+        AND id IS NOT c.penguji_id AND id IS NOT c.dp1_id AND id IS NOT c.dp2_id
+      ORDER BY id LIMIT 1
+    )
+    WHERE (? IS NULL OR c.id = ?)
+      AND (c.penguji_anggota_id IS NULL OR c.penguji_anggota_id IN (c.penguji_id, c.dp1_id, c.dp2_id))
+  `).run(caseId, caseId);
+}
+
 export function backfillExamPanels(db) {
   db.exec(`
     UPDATE ujian_sessions
@@ -43,6 +67,7 @@ export function backfillExamPanels(db) {
     SET penguji_anggota_id = (SELECT penguji_anggota_id FROM ujian_sessions WHERE case_id = c.id ORDER BY id DESC LIMIT 1)
     WHERE penguji_anggota_id IS NULL;
   `);
+  assignCaseExaminers(db);
 }
 
 export function migrateExamPanel(db) {
