@@ -1,0 +1,22 @@
+{
+  "name": "sisri-tobe-utm-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Backend REST API and BPMN 2.0 Workflow Engine for SISRI Terintegrasi (Model To-Be) UTM",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "seed": "node src/db/seed.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "cors": "^2.8.6",
+    "express": "^4.22.3",
+    "multer": "^1.4.5-lts.2"
+  },
+  "devDependencies": {
+    "supertest": "^7.3.2"
+  }
+}
