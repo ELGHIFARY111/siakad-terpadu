@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
-import * as Select from '@radix-ui/react-select';
 import {
   Activity,
+  ArrowRight,
   Award,
+  Bell,
   BookOpenCheck,
   CalendarClock,
-  Check,
   CheckSquare,
-  ChevronDown,
   ClipboardCheck,
   ClipboardList,
   Compass,
@@ -28,10 +27,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
-import { PANEL_LABELS } from '../common/ExamPanel';
 import { ROLE_MAP, ROLE_NAVIGATION } from '../../constants/workflow';
+import { getNavBadgeCount } from '../../utils/notifications';
 import { DossierAuditRail } from './DossierAuditRail';
-import { RoleSwitcher } from './RoleSwitcher';
 import { WorkflowStepper } from './WorkflowStepper';
 
 const NAV_ICONS = {
@@ -69,7 +67,7 @@ function readInitialSidebarCollapsed() {
   }
 }
 
-function SidebarNavContent({ user, navItems, collapsed = false, onNavigate, onLogout }) {
+function SidebarNavContent({ user, navItems, notifications = [], collapsed = false, onNavigate, onLogout }) {
   const roleMeta = ROLE_MAP[user?.role] || ROLE_MAP.mahasiswa;
   const roleInitial = ROLE_INITIALS[user?.role] || 'SR';
 
@@ -106,6 +104,7 @@ function SidebarNavContent({ user, navItems, collapsed = false, onNavigate, onLo
       >
         {navItems.map((item) => {
           const Icon = NAV_ICONS[item.icon] || LayoutDashboard;
+          const badgeCount = getNavBadgeCount(item.to, notifications);
           return (
             <NavLink
               key={item.to}
@@ -114,10 +113,10 @@ function SidebarNavContent({ user, navItems, collapsed = false, onNavigate, onLo
               title={collapsed ? item.label : undefined}
               aria-label={collapsed ? item.label : undefined}
               className={({ isActive }) =>
-                `flex items-center rounded-md text-[13px] font-label font-medium transition-colors duration-150 ease-snappy ${
+                `relative flex items-center rounded-md text-[13px] font-label font-medium transition-colors duration-150 ease-snappy ${
                   collapsed
                     ? 'w-10 h-10 mx-auto justify-center'
-                    : 'gap-2.5 px-3 py-2'
+                    : 'justify-between gap-2 px-3 py-2'
                 } ${
                   isActive
                     ? 'bg-utm-soft text-utm font-semibold'
@@ -125,8 +124,21 @@ function SidebarNavContent({ user, navItems, collapsed = false, onNavigate, onLo
                 }`
               }
             >
-              <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              {!collapsed && <span className="truncate">{item.label}</span>}
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                {!collapsed && <span className="truncate">{item.label}</span>}
+              </span>
+              {!collapsed && badgeCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-sm bg-utm text-white font-mono tabular-nums text-[11px] font-semibold leading-none shrink-0">
+                  {badgeCount}
+                </span>
+              )}
+              {collapsed && badgeCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-utm"
+                />
+              )}
             </NavLink>
           );
         })}
@@ -157,27 +169,42 @@ export function AppShell({
   title,
   subtitle,
   hideStepper = false,
-  hideAuditRail = false,
+  hideAuditRail = true,
 }) {
   const {
     user,
-    cases,
-    activeCaseId,
     activeCase,
+    notifications = [],
     loading,
-    quickSwitchRole,
     selectCase,
     resetDemo,
     logout,
   } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readInitialSidebarCollapsed);
-  const [pendingRole, setPendingRole] = useState(null);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const caseSelectorRef = useRef(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifContainerRef = useRef(null);
+
+  useEffect(() => {
+    if (!notifOpen) return undefined;
+    const handlePointerDown = (event) => {
+      if (notifContainerRef.current && !notifContainerRef.current.contains(event.target)) {
+        setNotifOpen(false);
+      }
+    };
+    const handleEsc = (event) => {
+      if (event.key === 'Escape') setNotifOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [notifOpen]);
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -208,54 +235,6 @@ export function AppShell({
     { to: '/dashboard', label: 'Ringkasan Portal', icon: 'LayoutDashboard' },
     ...roleLinks,
   ];
-
-  const examKind = activeCase?.currentStage === 'SEMPRO' ? 'SEMPRO' : 'SIDANG';
-  const activeExam = activeCase?.ujianSessions?.findLast((session) => session.jenis === examKind);
-  const majelis = activeExam?.majelis || activeCase?.majelis;
-  const waliFirst = activeCase?.posisiDosenWali !== 'DP2';
-  const demoOptions = [
-    { ...ROLE_MAP.mahasiswa, accountRole: 'mahasiswa' },
-    ...Object.entries(PANEL_LABELS).map(([key, label]) => {
-      const person = majelis?.[key];
-      const advisorRole = (key === 'dp1') === waliFirst ? 'dosen_wali' : 'dospem_lain';
-      const accountRole = person?.role || (key.startsWith('dp') ? advisorRole : 'penguji');
-      const waliBadge = person?.id && person.id === activeCase?.dosenWali?.id ? ' · Dosen Wali' : '';
-      return {
-        key, accountRole, userId: person?.id,
-        homeRoute: key.startsWith('dp') ? '/dosen/majelis' : '/penguji/jadwal',
-        label: person ? `${label} · ${person.name}${waliBadge}` : label,
-        disabled: key === 'penguji_anggota' && !person,
-      };
-    }),
-    { ...ROLE_MAP.prodi, label: 'Prodi / Koordinator', accountRole: 'prodi' },
-    { ...ROLE_MAP.sistem, label: 'Sistem SISRI (API)', accountRole: 'sistem' },
-  ];
-  const selectedOption = demoOptions.find((item) => item.key === pendingRole);
-  const currentOption = demoOptions.find((item) => item.userId && item.userId === user?.id)
-    || demoOptions.find((item) => !item.disabled && !item.userId && item.accountRole === roleKey);
-
-  const handleSelectorChange = (value) => {
-    if (demoOptions.some((item) => item.key === value)) {
-      setPendingRole(value);
-    } else {
-      selectCase(Number(value));
-    }
-  };
-
-  const handleRoleSwitch = async () => {
-    if (!selectedOption || loading) return;
-    const roleMeta = selectedOption;
-    try {
-      await quickSwitchRole(roleMeta.accountRole, roleMeta.userId);
-      setPendingRole(null);
-      toast.success(`Beralih ke peran ${roleMeta.label}`, { id: 'role-switch' });
-      if (location.pathname !== '/dashboard') {
-        navigate(roleMeta.homeRoute);
-      }
-    } catch {
-      toast.error('Gagal mengganti peran aktor.', { id: 'role-switch' });
-    }
-  };
 
   const handleConfirmReset = async () => {
     setIsResetting(true);
@@ -332,112 +311,75 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <Select.Root
-              value={activeCaseId ? String(activeCaseId) : ''}
-              onValueChange={handleSelectorChange}
-              disabled={loading}
-            >
-              <Select.Trigger
-                ref={caseSelectorRef}
-                aria-label="Pilih kasus mahasiswa atau peran demo"
-                className="inline-flex items-center justify-between gap-2 h-10 px-2.5 rounded-md border border-hairline bg-surface text-xs font-label text-ink hover:border-utm w-[48vw] sm:w-[260px]"
+            <div ref={notifContainerRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label={`Notifikasi pengajuan (${notifications.length})`}
+                aria-expanded={notifOpen}
+                className="relative inline-flex items-center justify-center w-9 h-9 rounded-md border border-hairline bg-surface text-muted hover:text-ink hover:border-utm transition-colors duration-150"
               >
-                <span className="flex min-w-0 flex-col items-start">
-                  <span className="max-w-full truncate font-medium">
-                    {PANEL_LABELS[currentOption?.key] || ROLE_MAP[roleKey]?.label || roleKey}
+                <Bell className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                {notifications.length > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-utm text-white font-mono tabular-nums text-[10px] font-semibold flex items-center justify-center">
+                    {notifications.length}
                   </span>
-                  <span className="max-w-full truncate text-[11px] text-muted">
-                    <Select.Value placeholder="Pilih mahasiswa" />
-                  </span>
-                </span>
-                <Select.Icon>
-                  <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                </Select.Icon>
-              </Select.Trigger>
-              <Select.Portal>
-                <Select.Content
-                  position="popper"
-                  sideOffset={4}
-                  className="z-30 bg-surface border border-hairline rounded-md shadow-subtle p-1 min-w-[240px] max-w-[calc(100vw-1rem)] max-h-[var(--radix-select-content-available-height)]"
-                >
-                  <Select.Viewport>
-                    <Select.Group>
-                      <Select.Label className="px-2.5 pt-2 pb-1 text-xs font-label font-medium text-muted">
-                        Kasus mahasiswa
-                      </Select.Label>
-                      {cases.map((item) => (
-                        <Select.Item
-                          key={item.id}
-                          value={String(item.id)}
-                          className="relative flex items-center justify-between gap-2 px-2.5 py-2 pr-7 rounded-sm text-xs text-ink cursor-pointer select-none outline-none data-[highlighted]:bg-utm-soft data-[highlighted]:text-utm"
-                        >
-                          <Select.ItemText>
-                            {item.mahasiswa?.name} ({item.mahasiswa?.nim})
-                          </Select.ItemText>
-                          <span className="font-mono text-xs text-subtle">
-                            T{item.stageNumber}
-                          </span>
-                          <Select.ItemIndicator className="absolute right-2">
-                            <Check className="w-3.5 h-3.5 text-utm" strokeWidth={1.75} />
-                          </Select.ItemIndicator>
-                        </Select.Item>
-                      ))}
-                      {cases.length === 0 && (
-                        <div className="px-2.5 py-2 text-xs text-muted">Belum ada kasus mahasiswa</div>
-                      )}
-                    </Select.Group>
-                    <Select.Separator className="my-1 border-t border-hairline" />
-                    <RoleSwitcher options={demoOptions} activeRole={currentOption?.key} />
-                  </Select.Viewport>
-                </Select.Content>
-              </Select.Portal>
-            </Select.Root>
+                )}
+              </button>
 
-            <Dialog.Root
-              open={pendingRole !== null}
-              onOpenChange={(open) => {
-                if (!open && !loading) setPendingRole(null);
-              }}
-            >
-              <Dialog.Portal>
-                <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/40" />
-                <Dialog.Content
-                  onCloseAutoFocus={(event) => {
-                    event.preventDefault();
-                    caseSelectorRef.current?.focus();
-                  }}
-                  className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 bg-surface border border-hairline rounded-lg p-5 shadow-subtle space-y-4"
+              {notifOpen && (
+                <div
+                  role="region"
+                  aria-label="Daftar notifikasi pengajuan"
+                  className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-surface border border-hairline rounded-lg shadow-subtle z-30 overflow-hidden"
                 >
-                  <div className="space-y-1.5">
-                    <Dialog.Title className="text-base font-heading font-semibold text-ink">
-                      Beralih ke {selectedOption?.label}?
-                    </Dialog.Title>
-                    <Dialog.Description className="text-sm text-muted">
-                      Sesi demo akan beralih ke akun dengan peran ini.
-                    </Dialog.Description>
-                  </div>
-                  <div className="flex items-center justify-end gap-2 pt-2">
-                    <Dialog.Close asChild>
-                      <button
-                        type="button"
-                        disabled={loading}
-                        className="px-3.5 py-2 rounded-md border border-hairline bg-surface text-[13px] font-label font-medium text-muted hover:text-ink hover:bg-elevated"
-                      >
-                        Batal
-                      </button>
-                    </Dialog.Close>
+                  <div className="px-3.5 py-2.5 border-b border-hairline flex items-center justify-between gap-2 bg-elevated">
+                    <span className="text-xs font-label font-semibold text-ink">
+                      Notifikasi Pengajuan ({notifications.length})
+                    </span>
                     <button
                       type="button"
-                      onClick={handleRoleSwitch}
-                      disabled={loading}
-                      className="px-3.5 py-2 rounded-md bg-utm hover:bg-utm-hover text-white text-[13px] font-label font-medium disabled:opacity-60"
+                      onClick={() => setNotifOpen(false)}
+                      aria-label="Tutup notifikasi"
+                      className="text-muted hover:text-ink p-0.5 rounded-sm"
                     >
-                      {loading ? 'Mengalihkan...' : 'Beralih Peran'}
+                      <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </button>
                   </div>
-                </Dialog.Content>
-              </Dialog.Portal>
-            </Dialog.Root>
+                  {notifications.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-muted">
+                      Tidak ada pengajuan baru yang menunggu tindakan Anda.
+                    </div>
+                  ) : (
+                    <ul className="divide-y divide-hairline max-h-80 overflow-y-auto">
+                      {notifications.map((notif) => (
+                        <li key={notif.id}>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setNotifOpen(false);
+                              if (notif.caseId) await selectCase(notif.caseId);
+                              if (notif.route) navigate(notif.route);
+                            }}
+                            className="w-full text-left px-3.5 py-3 hover:bg-canvas transition-colors space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-label font-semibold text-utm">
+                                {notif.title}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-sm bg-utm-soft text-utm text-[10px] font-label font-medium shrink-0">
+                                {notif.badge}
+                              </span>
+                            </div>
+                            <p className="text-xs text-ink leading-snug">{notif.message}</p>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
 
             <Dialog.Root open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
               <Dialog.Trigger asChild>
@@ -497,6 +439,7 @@ export function AppShell({
           <SidebarNavContent
             user={user}
             navItems={navItems}
+            notifications={notifications}
             collapsed={sidebarCollapsed}
             onLogout={handleLogout}
           />
@@ -532,6 +475,7 @@ export function AppShell({
                 <SidebarNavContent
                   user={user}
                   navItems={navItems}
+                  notifications={notifications}
                   onNavigate={() => setMobileNavOpen(false)}
                   onLogout={handleLogout}
                 />
@@ -541,7 +485,34 @@ export function AppShell({
         )}
 
         <main className="flex-1 min-w-0">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-5 space-y-5">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-5 space-y-5">
+            {notifications.length > 0 && user?.role !== 'mahasiswa' && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-md bg-semantic-warning-bg border border-amber-200 text-xs text-semantic-warning"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Bell className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">
+                    <strong>{notifications[0].title}:</strong> {notifications[0].message}
+                    {notifications.length > 1 ? ` (+${notifications.length - 1} lainnya)` : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const first = notifications[0];
+                    if (first.caseId) await selectCase(first.caseId);
+                    if (first.route) navigate(first.route);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm bg-utm text-white font-label font-medium hover:bg-utm-hover shrink-0"
+                >
+                  <span>Tinjau Sekarang</span>
+                  <ArrowRight className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {(title || subtitle) && (
               <div className="space-y-1">
                 {title && (
@@ -553,7 +524,7 @@ export function AppShell({
               </div>
             )}
 
-            {!hideStepper && activeCase && (
+            {!hideStepper && roleKey === 'mahasiswa' && activeCase && (
               <WorkflowStepper
                 currentStage={activeCase.currentStage}
                 stageNumber={activeCase.stageNumber}

@@ -39,8 +39,8 @@ export function EkuivalensiMBKM() {
 
   return (
     <AppShell
-      title="Ekuivalensi Jalur MBKM Riset (1-Klik Prodi)"
-      subtitle="Validasi konversi luaran riset MBKM berbasis template terstandar Bab 1-5 (Prinsip Standardize & Simplify)."
+      title="Persetujuan Jalur MBKM Riset"
+      subtitle="Tinjau laporan konversi mahasiswa jalur MBKM Riset dan sahkan dalam 1 klik."
     >
       <div className="space-y-5">
         {loading && cases.length === 0 ? (
@@ -152,7 +152,7 @@ export function EkuivalensiMBKM() {
                     <p className="text-xs text-muted flex items-center gap-1.5">
                       <ShieldCheck className="w-4 h-4 text-semantic-success shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       <span>
-                        Pengesahan ini langsung memindahkan kasus ke Tahap 2 (Validasi API SIAKAD & Perpustakaan).
+                        Pengesahan ini langsung meneruskan pengajuan mahasiswa ke Persetujuan Judul pembimbing.
                       </span>
                     </p>
                     <button

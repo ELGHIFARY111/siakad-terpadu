@@ -1,16 +1,12 @@
-import { useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { ArrowRight, LayoutDashboard, ShieldAlert, UserCheck } from 'lucide-react';
-import { toast } from 'sonner';
-import { extractApiError } from './api/client';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { ArrowRight, LayoutDashboard, LogOut, ShieldAlert } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { ROLE_MAP } from './constants/workflow';
 import { AppShell } from './components/layout/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { InisiasiMBKM } from './pages/mahasiswa/InisiasiMBKM';
-import { FormTerpadu } from './pages/mahasiswa/FormTerpadu';
+import { PengajuanSkripsi } from './pages/mahasiswa/PengajuanSkripsi';
 import { BimbinganLog } from './pages/mahasiswa/BimbinganLog';
 import { UjianDaftar } from './pages/mahasiswa/UjianDaftar';
 import { RevisiAkhir } from './pages/mahasiswa/RevisiAkhir';
@@ -37,37 +33,29 @@ const ALL_ROLES = [
 ];
 
 function RoleMismatchPrompt({ allowedRoles, pathname }) {
-  const { user, quickSwitchRole } = useAuth();
-  const [switchingTo, setSwitchingTo] = useState(null);
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
 
   const currentRoleMeta = ROLE_MAP[user?.role] || ROLE_MAP.mahasiswa;
   const targetRoleLabels = allowedRoles
     .map((key) => ROLE_MAP[key]?.label || key)
     .join(' atau ');
 
-  const handleQuickSwitch = async (targetRole) => {
-    setSwitchingTo(targetRole);
-    try {
-      await quickSwitchRole(targetRole);
-      const targetMeta = ROLE_MAP[targetRole];
-      toast.success(`Beralih ke peran ${targetMeta?.label || targetRole}`);
-    } catch (err) {
-      toast.error(extractApiError(err, 'Gagal beralih peran aktor.'));
-    } finally {
-      setSwitchingTo(null);
-    }
+  const handleLogoutToLogin = () => {
+    logout();
+    navigate('/login');
   };
 
   return (
     <AppShell
-      title="Penyesuaian Peran Aktor BPMN"
-      subtitle="Halaman yang Anda buka dimiliki oleh lane aktor lain. Gunakan tombol alih peran cepat di bawah untuk melanjutkan demonstrasi."
+      title="Akses Halaman Dibatasi"
+      subtitle="Halaman ini hanya tersedia untuk peran tertentu."
       hideStepper
       hideAuditRail
     >
       <section
         aria-labelledby="role-switch-prompt-heading"
-        className="max-w-2xl mx-auto bg-surface border border-hairline rounded-lg p-6 shadow-subtle space-y-5"
+        className="max-w-2xl mx-auto bg-surface border border-hairline rounded-lg p-6 space-y-5"
       >
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-md bg-semantic-warning-bg border border-amber-200 text-semantic-warning flex items-center justify-center shrink-0">
@@ -82,8 +70,7 @@ function RoleMismatchPrompt({ allowedRoles, pathname }) {
             </h2>
             <p className="text-sm text-muted leading-relaxed">
               Anda saat ini masuk sebagai{' '}
-              <strong className="text-ink">{currentRoleMeta.label}</strong> (
-              {currentRoleMeta.laneLabel}), sedangkan halaman{' '}
+              <strong className="text-ink">{currentRoleMeta.label}</strong>, sedangkan halaman{' '}
               <code className="font-mono text-xs px-1.5 py-0.5 rounded-sm bg-elevated text-ink">
                 {pathname}
               </code>{' '}
@@ -92,50 +79,35 @@ function RoleMismatchPrompt({ allowedRoles, pathname }) {
           </div>
         </div>
 
-        <div className="p-4 rounded-md bg-canvas border border-hairline space-y-3">
-          <p className="text-xs font-label font-semibold uppercase tracking-wide text-muted">
-            Alih Peran Cepat (1-Klik Tanpa Keluar)
-          </p>
-          <div className="flex flex-wrap gap-2.5">
-            {allowedRoles.map((roleKey) => {
-              const meta = ROLE_MAP[roleKey] || { label: roleKey, laneLabel: roleKey };
-              const busy = switchingTo === roleKey;
-              return (
-                <button
-                  key={roleKey}
-                  type="button"
-                  disabled={switchingTo !== null}
-                  onClick={() => handleQuickSwitch(roleKey)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-utm hover:bg-utm-hover text-white text-[13px] font-label font-medium disabled:opacity-60 transition-colors"
-                >
-                  <UserCheck className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-                  <span>
-                    {busy ? 'Mengalihkan...' : `Beralih ke ${meta.label}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
         <div className="pt-2 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
-          <Link
-            to="/dashboard"
-            className="inline-flex items-center gap-1.5 text-xs font-label font-medium text-muted hover:text-ink"
-          >
-            <LayoutDashboard className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>Kembali ke Ringkasan Portal</span>
-          </Link>
-
-          {currentRoleMeta.homeRoute && (
+          <div className="flex flex-wrap items-center gap-3">
             <Link
-              to={currentRoleMeta.homeRoute}
-              className="inline-flex items-center gap-1.5 text-xs font-label font-medium text-utm hover:underline"
+              to="/dashboard"
+              className="inline-flex items-center gap-1.5 text-xs font-label font-medium text-muted hover:text-ink"
             >
-              <span>Buka Ruang Kerja {currentRoleMeta.label}</span>
-              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <LayoutDashboard className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>Kembali ke Ringkasan Portal</span>
             </Link>
-          )}
+
+            {currentRoleMeta.homeRoute && (
+              <Link
+                to={currentRoleMeta.homeRoute}
+                className="inline-flex items-center gap-1.5 text-xs font-label font-medium text-utm hover:underline"
+              >
+                <span>Buka Ruang Kerja {currentRoleMeta.label}</span>
+                <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </Link>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleLogoutToLogin}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-hairline bg-surface text-xs font-label font-medium text-ink hover:border-utm"
+          >
+            <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>Ganti Akun di Login</span>
+          </button>
         </div>
       </section>
     </AppShell>
@@ -228,10 +200,18 @@ export function App() {
 
       {/* Lane 1: Mahasiswa */}
       <Route
+        path="/mahasiswa/pengajuan"
+        element={
+          <ProtectedRoute allowedRoles={['mahasiswa']}>
+            <PengajuanSkripsi />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/mahasiswa/inisiasi"
         element={
           <ProtectedRoute allowedRoles={['mahasiswa']}>
-            <InisiasiMBKM />
+            <PengajuanSkripsi />
           </ProtectedRoute>
         }
       />
@@ -239,7 +219,7 @@ export function App() {
         path="/mahasiswa/form-terpadu"
         element={
           <ProtectedRoute allowedRoles={['mahasiswa']}>
-            <FormTerpadu />
+            <PengajuanSkripsi />
           </ProtectedRoute>
         }
       />

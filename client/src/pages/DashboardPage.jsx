@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
   ArrowRight,
+  Bell,
   CheckCircle2,
   Cpu,
   RefreshCw,
@@ -12,23 +13,28 @@ import {
 import { toast } from 'sonner';
 import { AppShell } from '../components/layout/AppShell';
 import { StatusBadge } from '../components/common/StatusBadge';
-import { SLACountdown } from '../components/common/SLACountdown';
 import { SkeletonCard } from '../components/common/SkeletonBlock';
 import { useAuth } from '../context/AuthContext';
-import { BPMN_STAGES, ROLE_MAP, STAGE_STATUS_META } from '../constants/workflow';
+import {
+  BPMN_STAGES,
+  ROLE_MAP,
+  STAGE_STATUS_META,
+  getDisplayStageNumber,
+} from '../constants/workflow';
 
 function getStageLabel(stageKey) {
-  if (stageKey === 'COMPLETED') return '9. Proses Skripsi Selesai';
-  const stage = BPMN_STAGES.find((item) => item.key === stageKey);
+  if (stageKey === 'COMPLETED') return 'Selesai';
+  const num = getDisplayStageNumber(stageKey);
+  const stage = BPMN_STAGES.find((item) => item.number === num);
   return stage ? `${stage.number}. ${stage.label}` : stageKey;
 }
 
 function getStudentNextRoute(caseItem) {
-  if (!caseItem) return '/mahasiswa/inisiasi';
+  if (!caseItem) return '/mahasiswa/pengajuan';
   const stageMap = {
-    INITIATION: '/mahasiswa/inisiasi',
-    API_VALIDATION: '/mahasiswa/inisiasi',
-    FORM_APPROVAL: '/mahasiswa/form-terpadu',
+    INITIATION: '/mahasiswa/pengajuan',
+    API_VALIDATION: '/mahasiswa/pengajuan',
+    FORM_APPROVAL: '/mahasiswa/pengajuan',
     BAB13_GUIDANCE: '/mahasiswa/bimbingan',
     SEMPRO: '/mahasiswa/ujian',
     BAB45_RESEARCH: '/mahasiswa/bimbingan',
@@ -36,64 +42,89 @@ function getStudentNextRoute(caseItem) {
     FINAL_GRADING: '/mahasiswa/revisi-akhir',
     COMPLETED: '/mahasiswa/revisi-akhir',
   };
-  return stageMap[caseItem.currentStage] || '/mahasiswa/inisiasi';
+  return stageMap[caseItem.currentStage] || '/mahasiswa/pengajuan';
 }
 
-function buildRoleNextAction(role, activeCase, cases) {
+function buildRoleNextAction(role, activeCase, cases, notifications = []) {
   if (role === 'mahasiswa') {
     if (!activeCase) {
       return {
-        title: 'Pilih Kasus Mahasiswa Aktif',
-        description: 'Gunakan pemilih mahasiswa di bilah atas untuk memulai atau memantau progres skripsi.',
-        ctaLabel: 'Buka Inisiasi Skripsi',
-        route: '/mahasiswa/inisiasi',
+        title: 'Pilih Kasus Mahasiswa',
+        description: 'Pilih mahasiswa di bagian atas untuk melihat progres skripsi.',
+        ctaLabel: 'Buka Pengajuan Skripsi',
+        route: '/mahasiswa/pengajuan',
         badgeVariant: 'neutral',
-        badgeLabel: 'Menunggu Pilihan Kasus',
+        badgeLabel: 'Menunggu Pilihan',
       };
     }
 
     const stage = activeCase.currentStage;
     const status = activeCase.stageStatus;
     const route = getStudentNextRoute(activeCase);
+    const sempro = [...(activeCase.ujianSessions || [])]
+      .reverse()
+      .find((s) => s.jenis === 'SEMPRO');
+    const sidang = [...(activeCase.ujianSessions || [])]
+      .reverse()
+      .find((s) => s.jenis === 'SIDANG');
 
-    if (stage === 'INITIATION' && activeCase.jalur === 'MBKM Riset' && activeCase.mbkm?.rubrikAutoOk && !activeCase.mbkm?.prodiApproved) {
+    if (
+      stage === 'INITIATION' &&
+      activeCase.jalur === 'MBKM Riset' &&
+      activeCase.mbkm?.rubrikAutoOk &&
+      !activeCase.mbkm?.prodiApproved
+    ) {
       return {
-        title: 'Menunggu Pengesahan 1-Klik Prodi (MBKM Riset)',
-        description: `Laporan konversi ${activeCase.mbkm.fileName || 'MBKM'} sudah lolos rubrik otomatis. Beralih ke peran Prodi untuk menyetujui ekuivalensi dalam 1 klik.`,
-        ctaLabel: 'Pantau Status Inisiasi',
+        title: 'Menunggu Pengesahan MBKM oleh Prodi',
+        description: `Laporan ${activeCase.mbkm.fileName || 'MBKM'} sudah dikirim dan menunggu persetujuan Prodi.`,
+        ctaLabel: 'Lihat Status Pengajuan',
         route,
         badgeVariant: 'waiting',
-        badgeLabel: 'Menunggu Gate Prodi',
+        badgeLabel: 'Menunggu Prodi',
       };
     }
 
-    if (status === 'GATEWAY_BLOCKED') {
+    if (stage === 'SEMPRO' && sempro?.status === 'PENDING_ACC') {
       return {
-        title: `Gateway Terblokir pada ${getStageLabel(stage)}`,
-        description: activeCase.apiValidation?.failReason || 'Terdapat prasyarat SIAKAD, Perpustakaan, atau Plagiasi yang belum terpenuhi.',
-        ctaLabel: 'Periksa Kendala Gateway',
+        title: 'Pengajuan Sempro Menunggu ACC Pembimbing',
+        description: 'Proposal Anda sedang ditinjau dosen pembimbing untuk ACC sebelum dijadwalkan Prodi.',
+        ctaLabel: 'Pantau Status ACC',
         route,
-        badgeVariant: 'rejected',
-        badgeLabel: 'Terblokir Gateway',
+        badgeVariant: 'waiting',
+        badgeLabel: 'Menunggu ACC',
       };
     }
 
-    if (status === 'REWORK_REQUIRED') {
+    if (
+      (stage === 'SEMPRO' && sempro?.status === 'READY_TO_SCHEDULE') ||
+      (stage === 'SIDANG' && sidang?.status === 'READY_TO_SCHEDULE')
+    ) {
+      return {
+        title: 'Sudah Terdaftar — Menunggu Jadwal Ruangan Prodi',
+        description: 'Prodi akan menetapkan ruangan, tanggal, dan penguji setelah seluruh pendaftar terkumpul.',
+        ctaLabel: 'Lihat Status Jadwal',
+        route,
+        badgeVariant: 'info',
+        badgeLabel: 'Antrean Jadwal',
+      };
+    }
+
+    if (status === 'REWORK_REQUIRED' || sempro?.status === 'REJECTED_ACC') {
       return {
         title: `Perbaikan Diperlukan pada ${getStageLabel(stage)}`,
-        description: 'Dosen pembimbing atau penguji meminta revisi berkas. Perbarui pengajuan atau unggah revisi paperless pada tahap aktif.',
-        ctaLabel: 'Tindak Lanjuti Revisi',
+        description: 'Pembimbing atau penguji meminta revisi berkas. Silakan perbarui pengajuan Anda.',
+        ctaLabel: 'Perbaiki Sekarang',
         route,
         badgeVariant: 'waiting',
-        badgeLabel: 'Perlu Revisi',
+        badgeLabel: 'Perlu Perbaikan',
       };
     }
 
     if (stage === 'COMPLETED') {
       return {
-        title: 'Proses Skripsi Selesai & Tersinkron SIAKAD',
-        description: `Nilai akhir ${activeCase.finalGrading?.nilaiAkhirHuruf || '-'} (${activeCase.finalGrading?.nilaiAkhirAngka ?? '-'}) telah disahkan dengan QR verifikasi ${activeCase.finalGrading?.qrHash || '-'}.`,
-        ctaLabel: 'Lihat Sertifikat QR',
+        title: 'Skripsi Selesai & Nilai Diterbitkan',
+        description: `Nilai akhir ${activeCase.finalGrading?.nilaiAkhirHuruf || '-'} (${activeCase.finalGrading?.nilaiAkhirAngka ?? '-'}) telah disahkan.`,
+        ctaLabel: 'Lihat Lembar Pengesahan',
         route,
         badgeVariant: 'valid',
         badgeLabel: 'Selesai',
@@ -102,204 +133,43 @@ function buildRoleNextAction(role, activeCase, cases) {
 
     return {
       title: `Tahap Aktif: ${getStageLabel(stage)}`,
-      description: `Lanjutkan pengerjaan ${activeCase.mahasiswa?.name} (${activeCase.jalur}) sesuai alur BPMN To-Be.`,
-      ctaLabel: 'Lanjutkan Tahap Aktif',
+      description: `Lanjutkan proses skripsi ${activeCase.mahasiswa?.name} (${activeCase.jalur}).`,
+      ctaLabel: 'Buka Tahap Aktif',
       route,
       badgeVariant: status === 'WAITING_GATEWAY' ? 'waiting' : 'info',
       badgeLabel: STAGE_STATUS_META[status]?.label || 'Aktif',
     };
   }
 
-  if (role === 'dosen_wali' || role === 'dospem_lain') {
-    const isWali = role === 'dosen_wali';
-    const pendingForm = cases.filter(
-      (c) =>
-        c.currentStage === 'FORM_APPROVAL' &&
-        c.formApproval?.submitted &&
-        (isWali ? c.formApproval.waliApproved === null : c.formApproval.dospemApproved === null)
-    );
-    const pendingBimbingan = cases.filter(
-      (c) =>
-        (c.currentStage === 'BAB13_GUIDANCE' &&
-          c.bab13?.draftName &&
-          (isWali ? !c.bab13.waliValid : !c.bab13.dospemValid)) ||
-        (c.currentStage === 'BAB45_RESEARCH' &&
-          c.bab45?.draftName &&
-          (isWali ? !c.bab45.waliValid : !c.bab45.dospemValid))
-    );
-    const pendingRevisi = cases.filter((c) => {
-      const targetJenis = c.currentStage === 'SEMPRO' ? 'SEMPRO' : c.currentStage === 'SIDANG' ? 'SIDANG' : null;
-      if (!targetJenis) return false;
-      const revSession = [...(c.ujianSessions || [])]
-        .reverse()
-        .find((u) => u.jenis === targetJenis && u.status === 'REVISI' && u.revisiFileName);
-      if (!revSession) return false;
-      return isWali ? !revSession.waliRevOk : !revSession.dospemRevOk;
-    });
-    const pendingNilai = cases.filter(
-      (c) =>
-        c.currentStage === 'FINAL_GRADING' &&
-        c.finalGrading?.qrHash &&
-        (isWali ? !c.finalGrading.nilaiWaliSah : !c.finalGrading.nilaiDospemSah)
-    );
-
-    if (pendingForm.length > 0) {
-      return {
-        title: `${pendingForm.length} Pengajuan 1 Form Terpadu Menunggu Gate AND1`,
-        description: `Mahasiswa ${pendingForm.map((c) => c.mahasiswa?.name).join(', ')} menunggu persetujuan paralel Anda.`,
-        ctaLabel: 'Buka Antrean Persetujuan Form',
-        route: '/dosen/approval',
-        badgeVariant: 'waiting',
-        badgeLabel: `${pendingForm.length} Antrean Form`,
-      };
-    }
-    if (pendingBimbingan.length > 0) {
-      return {
-        title: `${pendingBimbingan.length} Draf Bimbingan Menunggu Validasi 1-Klik`,
-        description: `Validasi draf Bab 1-3 atau Bab 4-5 untuk ${pendingBimbingan.map((c) => c.mahasiswa?.name).join(', ')}.`,
-        ctaLabel: 'Buka Validasi Bimbingan',
-        route: '/dosen/bimbingan',
-        badgeVariant: 'waiting',
-        badgeLabel: `${pendingBimbingan.length} Draf Menunggu`,
-      };
-    }
-    if (pendingRevisi.length > 0) {
-      return {
-        title: `${pendingRevisi.length} Revisi Paperless Ujian Menunggu Persetujuan`,
-        description: 'Periksa dokumen revisi Sempro/Sidang yang telah diunggah mahasiswa.',
-        ctaLabel: 'Buka Validasi Revisi',
-        route: '/dosen/revisi',
-        badgeVariant: 'waiting',
-        badgeLabel: `${pendingRevisi.length} Revisi Menunggu`,
-      };
-    }
-    if (pendingNilai.length > 0) {
-      return {
-        title: `${pendingNilai.length} Pengesahan Nilai Akhir (AND6) Menunggu`,
-        description: 'Sahkan nilai akhir sebelum batas SLA 3 hari berakhir.',
-        ctaLabel: 'Buka Pengesahan Nilai',
-        route: '/dosen/nilai',
-        badgeVariant: 'waiting',
-        badgeLabel: `${pendingNilai.length} Nilai Menunggu`,
-      };
-    }
+  if (notifications.length > 0) {
+    const first = notifications[0];
     return {
-      title: 'Seluruh Antrean Pembimbing Terkendali',
-      description: 'Tidak ada berkas yang tertahan pada antrean Anda saat ini. Pantau progres mahasiswa melalui daftar di bawah.',
-      ctaLabel: 'Lihat Ruang Persetujuan Dosen',
-      route: '/dosen/approval',
-      badgeVariant: 'valid',
-      badgeLabel: 'Antrean Kosong',
+      title:
+        notifications.length === 1
+          ? first.title
+          : `${notifications.length} Pengajuan Mahasiswa Menunggu Tindakan Anda`,
+      description: first.message,
+      ctaLabel: 'Tinjau Pengajuan',
+      route: first.route,
+      badgeVariant: 'waiting',
+      badgeLabel: `${notifications.length} Notifikasi`,
     };
   }
 
-  if (role === 'prodi') {
-    const pendingMbkm = cases.filter(
-      (c) =>
-        c.currentStage === 'INITIATION' &&
-        c.jalur === 'MBKM Riset' &&
-        c.mbkm?.rubrikAutoOk &&
-        !c.mbkm?.prodiApproved
-    );
-    if (pendingMbkm.length > 0) {
-      return {
-        title: `${pendingMbkm.length} Pengajuan Ekuivalensi MBKM Riset Siap Disahkan`,
-        description: `Rubrik otomatis telah lolos untuk ${pendingMbkm.map((c) => c.mahasiswa?.name).join(', ')}. Sahkan dalam 1 klik.`,
-        ctaLabel: 'Sahkan Ekuivalensi MBKM',
-        route: '/prodi/ekuivalensi',
-        badgeVariant: 'waiting',
-        badgeLabel: `${pendingMbkm.length} Menunggu Prodi`,
-      };
-    }
-    return {
-      title: 'Koordinasi Prodi: Jadwal Otomatis & Monitoring SLA',
-      description: 'Pantau jadwal bebas bentrok Sempro/Sidang serta ketercapaian SLA seluruh mahasiswa Teknik Informatika.',
-      ctaLabel: 'Buka Monitoring SLA',
-      route: '/prodi/sla',
-      badgeVariant: 'info',
-      badgeLabel: 'Pemantauan Aktif',
-    };
-  }
-
-  if (role === 'penguji') {
-    const scheduledExams = cases.filter((c) =>
-      (c.ujianSessions || []).some((u) => u.status === 'SCHEDULED')
-    );
-    const pendingRev = cases.filter((c) =>
-      (c.ujianSessions || []).some(
-        (u) => u.status === 'REVISI' && u.revisiFileName && !u.pengujiRevOk
-      )
-    );
-    const pendingGrade = cases.filter(
-      (c) => c.currentStage === 'FINAL_GRADING' && c.finalGrading?.qrHash && !c.finalGrading?.nilaiPengujiSah
-    );
-
-    if (scheduledExams.length > 0) {
-      return {
-        title: `${scheduledExams.length} Sesi Ujian Terjadwal Menunggu Berita Acara & Nilai`,
-        description: `Input keputusan ujian dan draft nilai PP7 untuk ${scheduledExams.map((c) => c.mahasiswa?.name).join(', ')}.`,
-        ctaLabel: 'Isi Berita Acara & Nilai',
-        route: '/penguji/berita-acara',
-        badgeVariant: 'waiting',
-        badgeLabel: `${scheduledExams.length} Ujian Terjadwal`,
-      };
-    }
-    if (pendingRev.length > 0) {
-      return {
-        title: `${pendingRev.length} Revisi Paperless Ujian Menunggu Validasi Penguji`,
-        description: 'Verifikasi perbaikan naskah mahasiswa pada gate AND3 atau AND5.',
-        ctaLabel: 'Validasi Revisi Ujian',
-        route: '/penguji/revisi',
-        badgeVariant: 'waiting',
-        badgeLabel: `${pendingRev.length} Revisi Masuk`,
-      };
-    }
-    if (pendingGrade.length > 0) {
-      return {
-        title: `${pendingGrade.length} Pengesahan Nilai Akhir Penguji Menunggu`,
-        description: 'Tinjau jadwal dan finalisasi nilai akhir mahasiswa.',
-        ctaLabel: 'Buka Jadwal Pengujian',
-        route: '/penguji/jadwal',
-        badgeVariant: 'waiting',
-        badgeLabel: 'Menunggu Pengesahan',
-      };
-    }
-    return {
-      title: 'Jadwal Pengujian Sempro & Sidang',
-      description: 'Lihat jadwal otomatis bebas bentrok yang ditetapkan untuk Anda.',
-      ctaLabel: 'Buka Jadwal Pengujian',
-      route: '/penguji/jadwal',
-      badgeVariant: 'info',
-      badgeLabel: 'Terjadwal',
-    };
-  }
-
-  // Sistem role
-  const blockedCases = cases.filter(
-    (c) =>
-      c.stageStatus === 'GATEWAY_BLOCKED' ||
-      !c.external?.bebasPerpus ||
-      !c.external?.krsSkripsiAktif ||
-      (c.external?.sksTotal ?? 0) < 110 ||
-      (c.external?.plagiasiPct ?? 0) > 20
-  );
+  const homeRoute = ROLE_MAP[role]?.homeRoute || '/dashboard';
   return {
-    title:
-      blockedCases.length > 0
-        ? `${blockedCases.length} Mahasiswa Terindikasi Kendala Prasyarat API`
-        : 'Integrasi API SIAKAD, Perpustakaan & Plagiasi Berjalan Normal',
-    description:
-      'Gunakan Simulator API untuk menguji kondisi SKS < 110, KRS tidak aktif, tunggakan perpustakaan, atau skor plagiasi > 20%.',
-    ctaLabel: 'Buka Simulator API & Gateway',
-    route: '/sistem/simulator',
-    badgeVariant: blockedCases.length > 0 ? 'rejected' : 'valid',
-    badgeLabel: blockedCases.length > 0 ? `${blockedCases.length} Terkendala` : 'API Sehat',
+    title: 'Semua Pengajuan Terkendali',
+    description: 'Belum ada pengajuan mahasiswa baru yang menunggu tindakan Anda saat ini.',
+    ctaLabel: 'Buka Ruang Kerja',
+    route: homeRoute,
+    badgeVariant: 'valid',
+    badgeLabel: 'Terkendali',
   };
 }
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { user, cases, activeCase, loading, selectCase, refreshCases } = useAuth();
+  const { user, cases, activeCase, notifications = [], loading, selectCase, refreshCases } = useAuth();
 
   const roleKey = user?.role || 'mahasiswa';
   const roleMeta = ROLE_MAP[roleKey] || ROLE_MAP.mahasiswa;
@@ -321,20 +191,13 @@ export function DashboardPage() {
   }, [cases]);
 
   const nextAction = useMemo(
-    () => buildRoleNextAction(roleKey, activeCase, cases),
-    [roleKey, activeCase, cases]
+    () => buildRoleNextAction(roleKey, activeCase, cases, notifications),
+    [roleKey, activeCase, cases, notifications]
   );
-
-  const activeSlaDeadline =
-    activeCase?.currentStage === 'FORM_APPROVAL'
-      ? activeCase.formApproval?.slaDeadline
-      : activeCase?.currentStage === 'FINAL_GRADING'
-        ? activeCase.finalGrading?.slaDeadline
-        : null;
 
   const handleSelectAndGo = async (caseItem) => {
     await selectCase(caseItem.id);
-    toast.success(`Kasus aktif dialihkan ke ${caseItem.mahasiswa?.name}`);
+    toast.success(`Mahasiswa aktif: ${caseItem.mahasiswa?.name}`);
     if (roleKey === 'mahasiswa') {
       navigate(getStudentNextRoute(caseItem));
     }
@@ -343,7 +206,7 @@ export function DashboardPage() {
   return (
     <AppShell
       title="Ringkasan Portal"
-      subtitle={`Ruang kerja ${roleMeta.laneLabel} untuk pemantauan progres skripsi.`}
+      subtitle={`Ruang kerja ${roleMeta.laneLabel} untuk memantau dan menindaklanjuti skripsi mahasiswa.`}
       hideAuditRail
     >
       {loading && cases.length === 0 ? (
@@ -355,7 +218,7 @@ export function DashboardPage() {
         <div className="space-y-5">
           {/* Focused Next-Action Card */}
           <section
-            aria-label="Tindakan Berikutnya Sesuai Peran"
+            aria-label="Tindakan Berikutnya"
             className="bg-surface border border-hairline rounded-lg p-5 space-y-4"
           >
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -368,22 +231,12 @@ export function DashboardPage() {
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <StatusBadge variant={nextAction.badgeVariant} label={nextAction.badgeLabel} />
-                  {activeSlaDeadline && (
-                    <SLACountdown
-                      deadlineIso={activeSlaDeadline}
-                      label={
-                        activeCase?.currentStage === 'FINAL_GRADING'
-                          ? 'SLA Nilai (3 Hari)'
-                          : 'SLA Form (3 Hari)'
-                      }
-                    />
-                  )}
                 </div>
               </div>
 
               <Link
                 to={nextAction.route}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-utm hover:bg-utm-hover text-white text-[13px] font-label font-medium transition-colors duration-150 shrink-0"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-utm hover:bg-utm-hover text-white text-[13px] font-label font-medium transition-colors shrink-0"
               >
                 <span>{nextAction.ctaLabel}</span>
                 <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
@@ -404,16 +257,61 @@ export function DashboardPage() {
                     Jalur: <strong className="text-ink">{activeCase.jalur}</strong>
                   </span>
                   <span>
-                    Dospem: <strong className="text-ink">{activeCase.dosenWali?.name}</strong> &{' '}
+                    Pembimbing: <strong className="text-ink">{activeCase.dosenWali?.name}</strong> &{' '}
                     <strong className="text-ink">{activeCase.dospemLain?.name}</strong>
                   </span>
                 </div>
                 <span className="font-mono tabular-nums text-subtle">
-                  Tahap {activeCase.stageNumber} dari 8
+                  {getStageLabel(activeCase.currentStage)}
                 </span>
               </div>
             )}
           </section>
+
+          {/* Compact Notification List when user has multiple pending items */}
+          {notifications.length > 0 && roleKey !== 'mahasiswa' && (
+            <section
+              aria-label="Notifikasi Pengajuan Masuk"
+              className="bg-surface border border-hairline rounded-lg overflow-hidden"
+            >
+              <div className="px-5 py-3 border-b border-hairline flex items-center gap-2 bg-canvas">
+                <Bell className="w-4 h-4 text-utm" strokeWidth={1.75} aria-hidden="true" />
+                <h2 className="text-sm font-heading font-semibold text-ink">
+                  Pengajuan Mahasiswa Masuk ({notifications.length})
+                </h2>
+              </div>
+              <ul className="divide-y divide-hairline">
+                {notifications.map((notif) => (
+                  <li
+                    key={notif.id}
+                    className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-canvas"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-label font-semibold text-utm">
+                          {notif.title}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-sm bg-utm-soft text-utm text-[11px] font-label">
+                          {notif.badge}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted">{notif.message}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (notif.caseId) await selectCase(notif.caseId);
+                        navigate(notif.route);
+                      }}
+                      className="px-3 py-1.5 rounded-md bg-utm hover:bg-utm-hover text-white text-xs font-label font-medium shrink-0"
+                    >
+                      Buka
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {/* Compact Status Summary Strip */}
           <section
@@ -441,7 +339,7 @@ export function DashboardPage() {
             <div className="bg-surface border border-hairline rounded-lg p-4">
               <div className="flex items-center gap-1.5 text-xs text-muted font-label">
                 <ShieldAlert className="w-3.5 h-3.5 text-semantic-danger" strokeWidth={1.75} aria-hidden="true" />
-                <span>Blokir / Revisi</span>
+                <span>Perlu Perbaikan</span>
               </div>
               <p className="mt-1.5 text-xl font-heading font-semibold font-mono tabular-nums text-ink">
                 {telemetry.attentionNeeded}
@@ -450,7 +348,7 @@ export function DashboardPage() {
             <div className="bg-surface border border-hairline rounded-lg p-4">
               <div className="flex items-center gap-1.5 text-xs text-muted font-label">
                 <CheckCircle2 className="w-3.5 h-3.5 text-semantic-success" strokeWidth={1.75} aria-hidden="true" />
-                <span>Selesai SIAKAD</span>
+                <span>Selesai</span>
               </div>
               <p className="mt-1.5 text-xl font-heading font-semibold font-mono tabular-nums text-ink">
                 {telemetry.completed}
@@ -476,7 +374,7 @@ export function DashboardPage() {
                 type="button"
                 onClick={() => refreshCases(true)}
                 disabled={loading}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-hairline bg-surface hover:border-utm text-xs font-label font-medium text-ink transition-colors duration-150 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-hairline bg-surface hover:border-utm text-xs font-label font-medium text-ink transition-colors disabled:opacity-60"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
@@ -492,9 +390,6 @@ export function DashboardPage() {
                 <Cpu className="w-6 h-6 text-subtle mx-auto" strokeWidth={1.75} aria-hidden="true" />
                 <p className="text-sm font-heading font-semibold text-ink">
                   Belum ada data kasus skripsi tersedia
-                </p>
-                <p className="text-xs text-muted">
-                  Tekan Segarkan Data atau gunakan tombol Reset Demo di bilah atas untuk memuat data mahasiswa uji coba.
                 </p>
               </div>
             ) : (
@@ -539,7 +434,7 @@ export function DashboardPage() {
                           <button
                             type="button"
                             onClick={() => handleSelectAndGo(item)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-label font-medium shrink-0 transition-colors duration-150 ${
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-label font-medium shrink-0 transition-colors ${
                               isSelected
                                 ? 'bg-utm text-white hover:bg-utm-hover'
                                 : 'border border-hairline bg-surface text-ink hover:border-utm hover:text-utm'
@@ -582,7 +477,7 @@ export function DashboardPage() {
                         return (
                           <tr
                             key={item.id}
-                            className={`transition-colors duration-150 ${
+                            className={`transition-colors ${
                               isSelected ? 'bg-utm-soft/45' : 'hover:bg-canvas'
                             }`}
                           >
@@ -630,7 +525,7 @@ export function DashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => handleSelectAndGo(item)}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-label font-medium transition-colors duration-150 ${
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-label font-medium transition-colors ${
                                   isSelected
                                     ? 'bg-utm text-white hover:bg-utm-hover'
                                     : 'border border-hairline bg-surface text-ink hover:border-utm hover:text-utm'

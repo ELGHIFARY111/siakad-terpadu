@@ -1,5 +1,5 @@
 import { CheckCircle2, CircleDot, Clock, RotateCcw, XCircle } from 'lucide-react';
-import { BPMN_STAGES } from '../../constants/workflow';
+import { BPMN_STAGES, getDisplayStageNumber } from '../../constants/workflow';
 
 function getStepState(stage, effectiveStageNumber, currentStage, stageStatus) {
   if (
@@ -36,19 +36,19 @@ const STATE_STYLES = {
   waiting: {
     card: 'bg-semantic-warning-bg border-amber-300 text-semantic-warning',
     badge: 'bg-amber-100 text-semantic-warning',
-    label: 'Menunggu Gate',
+    label: 'Menunggu',
     Icon: Clock,
   },
   rework: {
     card: 'bg-semantic-warning-bg border-amber-300 text-semantic-warning',
     badge: 'bg-amber-100 text-semantic-warning',
-    label: 'Perlu Revisi',
+    label: 'Perbaikan',
     Icon: RotateCcw,
   },
   blocked: {
     card: 'bg-semantic-danger-bg border-rose-300 text-semantic-danger',
     badge: 'bg-rose-100 text-semantic-danger',
-    label: 'Terblokir',
+    label: 'Terkendala',
     Icon: XCircle,
   },
   pending: {
@@ -61,23 +61,18 @@ const STATE_STYLES = {
 
 export function WorkflowStepper({
   currentStage = 'INITIATION',
-  stageNumber,
   stageStatus = 'ACTIVE',
   onStageClick,
   className = '',
 }) {
-  const matchedStage = BPMN_STAGES.find((item) => item.key === currentStage);
-  const effectiveStageNumber =
-    currentStage === 'COMPLETED'
-      ? 9
-      : stageNumber ?? matchedStage?.number ?? 1;
+  const effectiveStageNumber = getDisplayStageNumber(currentStage);
 
   return (
     <nav
-      aria-label="Tahapan Alur BPMN Skripsi"
+      aria-label="Tahapan Alur Skripsi"
       className={`bg-surface border border-hairline rounded-lg p-2.5 ${className}`}
     >
-      <ol className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
+      <ol className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
         {BPMN_STAGES.map((stage) => {
           const state = getStepState(
             stage,
@@ -93,6 +88,10 @@ export function WorkflowStepper({
             state === 'rework' ||
             state === 'blocked';
           const isClickable = Boolean(onStageClick) && state !== 'pending';
+          const stageDataKey =
+            stage.number === 1 && (currentStage === 'INITIATION' || currentStage === 'API_VALIDATION')
+              ? currentStage
+              : stage.key;
 
           const content = (
             <>
@@ -130,7 +129,7 @@ export function WorkflowStepper({
                   type="button"
                   onClick={() => onStageClick(stage)}
                   aria-current={isCurrent ? 'step' : undefined}
-                  data-stage-key={stage.key}
+                  data-stage-key={stageDataKey}
                   data-stage-state={state}
                   className={`w-full h-full flex flex-col justify-between p-2 rounded-md border text-left transition-colors duration-150 ease-snappy hover:border-utm ${style.card}`}
                 >
@@ -139,7 +138,7 @@ export function WorkflowStepper({
               ) : (
                 <div
                   aria-current={isCurrent ? 'step' : undefined}
-                  data-stage-key={stage.key}
+                  data-stage-key={stageDataKey}
                   data-stage-state={state}
                   className={`w-full h-full flex flex-col justify-between p-2 rounded-md border text-left ${style.card}`}
                 >

@@ -47,6 +47,15 @@ function PanelAction({ dossier, session, role, mode, onSave }) {
     }
   };
 
+  if (session.status === 'PENDING_ACC') {
+    return <p className="text-sm text-muted">Pengajuan Sempro masih menunggu ACC pembimbing di halaman Persetujuan &amp; ACC.</p>;
+  }
+  if (session.status === 'REJECTED_ACC') {
+    return <p className="text-sm text-muted">Pengajuan Sempro dikembalikan untuk perbaikan mahasiswa.</p>;
+  }
+  if (session.status === 'READY_TO_SCHEDULE') {
+    return <p className="text-sm text-muted">Sudah di-ACC pembimbing. Menunggu penjadwalan ruangan &amp; penguji oleh Prodi.</p>;
+  }
   if (mode === 'revisi' && (session.status !== 'REVISI' || !session.revisiFileUrl || dossier.stageStatus === 'REWORK_REQUIRED')) {
     return <p className="text-sm text-muted">Menunggu unggahan revisi mahasiswa.</p>;
   }
@@ -109,11 +118,11 @@ function PanelAction({ dossier, session, role, mode, onSave }) {
 }
 
 export function ExamPanelWorkspace({ initialMode = 'acara' }) {
-  const { user, activeCase, refreshCases } = useAuth();
+  const { user, cases, activeCase, selectCase, refreshCases } = useAuth();
   const [selectedMode, setSelectedMode] = useState(null);
   const stage = activeCase?.currentStage;
   const kind = stage === 'SEMPRO' ? 'SEMPRO' : 'SIDANG';
-  const session = activeCase?.ujianSessions?.findLast((entry) => entry.jenis === kind);
+  const session = activeCase?.ujianSessions?.slice().reverse().find((entry) => entry.jenis === kind);
   const member = Object.keys(PANEL_LABELS).find((role) => session?.majelis?.[role]?.id === user?.id);
   const modes = stage === 'FINAL_GRADING' || stage === 'COMPLETED' ? [['nilai', 'Pengesahan nilai']]
     : [['acara', 'Berita acara'], ['revisi', 'Validasi revisi']];
@@ -122,38 +131,68 @@ export function ExamPanelWorkspace({ initialMode = 'acara' }) {
   const approvals = mode === 'nilai' ? activeCase?.finalGrading?.sah
     : mode === 'revisi' ? session?.revisiDisetujui : null;
 
+  const examCases = cases.filter((c) => (c.ujianSessions || []).length > 0);
+
   return (
-    <AppShell title="Ruang Kerja Majelis" subtitle={member ? PANEL_LABELS[member] : 'Seminar Proposal dan Sidang Skripsi'}>
-      <section className="space-y-4 rounded-lg border border-hairline bg-surface p-5">
-        <h2 className="font-heading text-base font-semibold">{session ? `Majelis ${kind === 'SEMPRO' ? 'Seminar Proposal' : 'Sidang Skripsi'}` : 'Susunan majelis'}</h2>
-        {session && <p className="text-sm text-muted">{session.tanggal} · {session.jamSlot} · {session.ruang}</p>}
-        <ExamPanel members={session?.majelis || activeCase?.majelis} approvals={approvals}
-          scores={mode === 'nilai' ? session?.draftNilai : null} advisorId={activeCase?.dosenWali?.id} />
-        {session && (
-          <>
-            <div aria-label="Bagian majelis" role="group" className="flex flex-wrap gap-2">
-              {modes.map(([value, label]) => (
-                <button key={value} type="button" onClick={() => setSelectedMode(value)} aria-pressed={mode === value}
-                  className={`rounded-md px-3 py-2 text-sm ${mode === value ? 'bg-utm-soft font-semibold text-utm' : 'bg-canvas text-muted'}`}>
-                  {label}
+    <AppShell title="Ujian, Revisi & Nilai" subtitle={member ? PANEL_LABELS[member] : 'Penilaian Seminar Proposal dan Sidang Skripsi'}>
+      <div className="space-y-4">
+        {examCases.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {examCases.map((c) => {
+              const active = c.id === activeCase?.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => selectCase(c.id)}
+                  className={`px-3 py-1.5 rounded-md border text-xs font-label font-medium transition-colors ${
+                    active
+                      ? 'bg-utm text-white border-utm'
+                      : 'bg-surface border-hairline text-ink hover:border-utm'
+                  }`}
+                >
+                  {c.mahasiswa?.name} ({c.currentStage})
                 </button>
-              ))}
-            </div>
-            {mode === 'nilai' && stage === 'FINAL_GRADING' && activeCase.finalGrading?.slaDeadline && (
-              <SLACountdown deadlineIso={activeCase.finalGrading.slaDeadline} label="SLA pengesahan nilai" />
-            )}
-            {mode === 'acara' && session.naskahUrl && <a className="block text-sm text-utm underline" href={session.naskahUrl}>Buka naskah ujian</a>}
-            {mode === 'revisi' && session.revisiFileUrl && <a className="block text-sm text-utm underline" href={session.revisiFileUrl}>Buka naskah revisi</a>}
-            {mode === 'acara' && Object.entries(session.evaluasi || {}).map(([role, note]) => note && (
-              <p key={role} className="text-sm text-muted"><strong>{PANEL_LABELS[role]}</strong> {note}</p>
-            ))}
-            {stage === 'COMPLETED' ? <p className="text-sm text-semantic-success">Nilai akhir telah tersinkron ke Mock SIAKAD.</p> : member ? (
-              <PanelAction key={`${session.id}-${member}-${mode}`} dossier={activeCase} session={session}
-                role={member} mode={mode} onSave={refreshCases} />
-            ) : <p className="text-sm text-muted">Tindakan tersedia untuk akun yang ditugaskan pada sesi ini.</p>}
-          </>
+              );
+            })}
+          </div>
         )}
-      </section>
+
+        <section className="space-y-4 rounded-lg border border-hairline bg-surface p-5">
+          <h2 className="font-heading text-base font-semibold">
+            {session ? `${kind === 'SEMPRO' ? 'Seminar Proposal' : 'Sidang Skripsi'} — ${activeCase?.mahasiswa?.name}` : 'Susunan Majelis'}
+          </h2>
+          {session && session.tanggal && (
+            <p className="text-sm text-muted">{session.tanggal} · {session.jamSlot} · {session.ruang}</p>
+          )}
+          <ExamPanel members={session?.majelis || activeCase?.majelis} approvals={approvals}
+            scores={mode === 'nilai' ? session?.draftNilai : null} advisorId={activeCase?.dosenWali?.id} />
+          {session && (
+            <>
+              <div aria-label="Bagian majelis" role="group" className="flex flex-wrap gap-2">
+                {modes.map(([value, label]) => (
+                  <button key={value} type="button" onClick={() => setSelectedMode(value)} aria-pressed={mode === value}
+                    className={`rounded-md px-3 py-2 text-sm ${mode === value ? 'bg-utm-soft font-semibold text-utm' : 'bg-canvas text-muted'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {mode === 'nilai' && stage === 'FINAL_GRADING' && activeCase.finalGrading?.slaDeadline && (
+                <SLACountdown deadlineIso={activeCase.finalGrading.slaDeadline} label="SLA pengesahan nilai" />
+              )}
+              {mode === 'acara' && session.naskahUrl && <a className="block text-sm text-utm underline" href={session.naskahUrl} target="_blank" rel="noreferrer">Buka naskah ujian</a>}
+              {mode === 'revisi' && session.revisiFileUrl && <a className="block text-sm text-utm underline" href={session.revisiFileUrl} target="_blank" rel="noreferrer">Buka naskah revisi</a>}
+              {mode === 'acara' && Object.entries(session.evaluasi || {}).map(([role, note]) => note && (
+                <p key={role} className="text-sm text-muted"><strong>{PANEL_LABELS[role]}</strong>: {note}</p>
+              ))}
+              {stage === 'COMPLETED' ? <p className="text-sm text-semantic-success">Nilai akhir telah disahkan dan tersinkron ke SIAKAD.</p> : member ? (
+                <PanelAction key={`${session.id}-${member}-${mode}`} dossier={activeCase} session={session}
+                  role={member} mode={mode} onSave={refreshCases} />
+              ) : <p className="text-sm text-muted">Pilih mahasiswa yang ditugaskan kepada Anda pada tombol di atas.</p>}
+            </>
+          )}
+        </section>
+      </div>
     </AppShell>
   );
 }

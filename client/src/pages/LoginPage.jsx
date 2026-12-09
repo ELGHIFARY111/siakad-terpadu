@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { extractApiError } from '../api/client';
@@ -25,9 +25,48 @@ export function LoginPage() {
   const [role, setRole] = useState('mahasiswa');
   const [username, setUsername] = useState(registeredNim || '');
   const [password, setPassword] = useState('');
+  const [quickAccountValue, setQuickAccountValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submittingDemo, setSubmittingDemo] = useState(false);
   const [formError, setFormError] = useState(null);
+
+  const quickOptionsByRole = useMemo(() => {
+    const groups = ROLES.map((r) => {
+      const matched = (actors || []).filter((actor) => actor.role === r.key);
+      const items =
+        matched.length > 0
+          ? matched.map((actor) => ({
+              value: `${actor.role}:${actor.id}`,
+              role: actor.role,
+              userId: actor.id,
+              label: `${actor.name} (${actor.nim || actor.nip || actor.username})`,
+            }))
+          : [
+              {
+                value: `${r.key}:`,
+                role: r.key,
+                userId: undefined,
+                label: `${r.label} (Demo)`,
+              },
+            ];
+      return { roleKey: r.key, roleLabel: r.label, items };
+    });
+    return groups;
+  }, [actors]);
+
+  const allQuickOptions = useMemo(
+    () => quickOptionsByRole.flatMap((g) => g.items),
+    [quickOptionsByRole]
+  );
+
+  useEffect(() => {
+    const firstForRole = allQuickOptions.find((opt) => opt.role === role);
+    if (firstForRole) {
+      setQuickAccountValue(firstForRole.value);
+    } else if (allQuickOptions[0] && !quickAccountValue) {
+      setQuickAccountValue(allQuickOptions[0].value);
+    }
+  }, [role, allQuickOptions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const accountLabel = ACCOUNT_LABELS[role];
   const isBusy = submitting || submittingDemo || loading;
@@ -67,13 +106,17 @@ export function LoginPage() {
 
   const handleQuickDemoLogin = async () => {
     if (isBusy) return;
-    const roleLabel = ROLE_MAP[role].label;
+    const selected =
+      allQuickOptions.find((opt) => opt.value === quickAccountValue) ||
+      allQuickOptions.find((opt) => opt.role === role) ||
+      { role, userId: undefined };
+
+    const roleLabel = ROLE_MAP[selected.role]?.label || selected.role;
     setSubmittingDemo(true);
     setFormError(null);
     try {
-      const demoActor = actors.find((actor) => actor.role === role);
-      const authenticated = await quickSwitchRole(role, demoActor?.id);
-      toast.success(`Masuk sebagai ${roleLabel}`);
+      const authenticated = await quickSwitchRole(selected.role, selected.userId);
+      toast.success(`Masuk sebagai ${authenticated?.name || roleLabel}`);
       navigateAfterAuth(authenticated);
     } catch (err) {
       const message = extractApiError(err, `Gagal masuk cepat sebagai ${roleLabel}.`);
@@ -151,12 +194,34 @@ export function LoginPage() {
         Belum punya akun?{' '}
         <Link to="/register" className="font-semibold text-utm hover:underline">Daftar akun</Link>
       </p>
-      <div className="mt-5 border-t border-hairline pt-3 text-center">
+
+      <div className="mt-5 border-t border-hairline pt-4 space-y-2.5">
+        <label htmlFor="quick-login-actor" className="block text-xs font-label font-medium text-muted">
+          Opsi Login Cepat (Demo)
+        </label>
+        <select
+          id="quick-login-actor"
+          aria-label="Pilih akun login cepat"
+          value={quickAccountValue}
+          onChange={(event) => setQuickAccountValue(event.target.value)}
+          disabled={isBusy}
+          className="w-full h-9 rounded-md border border-hairline bg-canvas px-2.5 text-xs text-ink focus:outline-none focus:border-utm"
+        >
+          {quickOptionsByRole.map((group) => (
+            <optgroup key={group.roleKey} label={group.roleLabel}>
+              {group.items.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
         <button
           type="button"
           onClick={handleQuickDemoLogin}
           disabled={isBusy}
-          className="min-h-10 rounded-md px-3 text-sm font-medium text-utm hover:bg-utm-soft disabled:opacity-60"
+          className="w-full h-9 rounded-md border border-utm text-utm bg-surface hover:bg-utm-soft text-xs font-label font-medium disabled:opacity-60 transition-colors"
         >
           {submittingDemo ? 'Membuka demo…' : 'Masuk Cepat Demo'}
         </button>

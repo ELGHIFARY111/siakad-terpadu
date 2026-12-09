@@ -7,7 +7,9 @@ import {
   useRef,
   useState,
 } from 'react';
+import { toast } from 'sonner';
 import { authApi, externalApi, extractApiError, skripsiApi } from '../api/client';
+import { getNotificationsForUser } from '../utils/notifications';
 
 const AUTH_USER_KEY = 'sisri_auth_user';
 const AUTH_TOKEN_KEY = 'sisri_auth_token';
@@ -64,10 +66,10 @@ function persistActiveCaseId(caseId) {
 
 function casesForUser(caseList, user) {
   if (user?.role !== 'mahasiswa') return caseList;
-  if (user.isDemo === false) {
+  if (user?.id != null) {
     return caseList.filter((item) => String(item.mahasiswaId) === String(user.id));
   }
-  return caseList.filter((item) => item.mahasiswa?.isDemo !== false);
+  return caseList;
 }
 
 function resolveCaseId(allCases, targetUser, preferredCaseId) {
@@ -111,6 +113,8 @@ export function AuthProvider({ children }) {
   const userRef = useRef(user);
   userRef.current = user;
 
+  const seenNotifKeyRef = useRef(null);
+
   const syncCaseId = useCallback((nextId) => {
     setActiveCaseId(nextId);
     persistActiveCaseId(nextId);
@@ -145,6 +149,24 @@ export function AuthProvider({ children }) {
     },
     [syncCaseId]
   );
+
+  // Silent background refresh so notifications stay live across tabs/actors
+  useEffect(() => {
+    if (!user?.id || import.meta.env?.MODE === 'test') return undefined;
+
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const res = await skripsiApi.list();
+        const nextCases = res.cases || [];
+        setCases(nextCases);
+      } catch {
+        // Ignore background polling errors
+      }
+    }, 6000);
+
+    return () => window.clearInterval(timer);
+  }, [user?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -327,6 +349,42 @@ export function AuthProvider({ children }) {
     return visibleCases.find((item) => String(item.id) === String(activeCaseId)) || visibleCases[0] || null;
   }, [visibleCases, activeCaseId]);
 
+  const notifications = useMemo(
+    () => getNotificationsForUser(cases, user),
+    [cases, user]
+  );
+
+  useEffect(() => {
+    if (!user?.role) {
+      seenNotifKeyRef.current = null;
+      return;
+    }
+    const signature = `${user.role}:${user.id ?? ''}`;
+    const currentIds = new Set(notifications.map((n) => n.id));
+    const prev = seenNotifKeyRef.current;
+
+    if (!prev || prev.signature !== signature) {
+      seenNotifKeyRef.current = { signature, ids: currentIds };
+      if (user.role !== 'mahasiswa' && notifications.length > 0 && import.meta.env?.MODE !== 'test') {
+        const first = notifications[0];
+        toast.info(
+          notifications.length === 1
+            ? `${first.title}: ${first.studentName}`
+            : `${notifications.length} pengajuan mahasiswa menunggu tindakan Anda`,
+          { id: 'submission-notif' }
+        );
+      }
+      return;
+    }
+
+    const newlyArrived = notifications.filter((n) => !prev.ids.has(n.id));
+    seenNotifKeyRef.current = { signature, ids: currentIds };
+    if (newlyArrived.length > 0 && import.meta.env?.MODE !== 'test') {
+      const first = newlyArrived[0];
+      toast.info(`${first.title}: ${first.studentName}`, { id: 'submission-notif' });
+    }
+  }, [notifications, user?.role, user?.id]);
+
   const value = useMemo(
     () => ({
       user,
@@ -335,6 +393,7 @@ export function AuthProvider({ children }) {
       cases: visibleCases,
       activeCaseId: activeCase?.id ?? activeCaseId,
       activeCase,
+      notifications,
       loading,
       error,
       login,
@@ -351,6 +410,7 @@ export function AuthProvider({ children }) {
       visibleCases,
       activeCaseId,
       activeCase,
+      notifications,
       loading,
       error,
       login,

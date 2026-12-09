@@ -141,14 +141,14 @@ function TahapBimbinganWorkspace({
         <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-lg bg-semantic-warning-bg border border-semantic-warning/30 text-xs text-semantic-warning">
           <span>
             {isBab13
-              ? 'Bimbingan Bab 1-3 terbuka setelah Gate AND1 (1 Form Terpadu) disetujui.'
-              : 'Bimbingan Bab 4-5 terbuka setelah dinyatakan lulus atau selesai revisi Seminar Proposal (Tahap 5).'}
+              ? 'Bimbingan Bab 1-3 terbuka setelah pengajuan judul disetujui pembimbing.'
+              : 'Bimbingan Bab 4-5 terbuka setelah Seminar Proposal dinyatakan selesai.'}
           </span>
           <Link
-            to={isBab13 ? '/mahasiswa/form-terpadu' : '/mahasiswa/ujian'}
+            to={isBab13 ? '/mahasiswa/pengajuan' : '/mahasiswa/ujian'}
             className="px-3 py-1.5 rounded-sm bg-utm text-white font-label font-medium hover:bg-utm-hover"
           >
-            {isBab13 ? 'Buka 1 Form Terpadu' : 'Buka Seminar Proposal'}
+            {isBab13 ? 'Buka Pengajuan Skripsi' : 'Buka Seminar Proposal'}
           </Link>
         </div>
       )}
@@ -158,7 +158,7 @@ function TahapBimbinganWorkspace({
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span>
-              Validasi paralel {gatewayName} untuk {stageTitle} telah selesai disetujui kedua dosen pembimbing.
+              Validasi pembimbing untuk {stageTitle} telah selesai.
             </span>
           </div>
           <Link
@@ -194,14 +194,14 @@ function TahapBimbinganWorkspace({
 
       {/* Parallel One-Click Validation Status */}
       <section
-        aria-label={`Status Validasi Paralel ${gatewayName}`}
-        className="bg-surface border border-hairline rounded-lg p-5 shadow-subtle space-y-4"
+        aria-label={`Status Validasi ${stageTitle}`}
+        className="bg-surface border border-hairline rounded-lg p-5 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-hairline">
           <div className="flex items-center gap-2">
             <BookOpenCheck className="w-4 h-4 text-utm" strokeWidth={1.75} aria-hidden="true" />
             <h2 className="text-base font-heading font-semibold text-ink">
-              Status One-Click Validation ({gatewayName}) - {stageTitle}
+              Status Persetujuan Draf - {stageTitle}
             </h2>
           </div>
           <StatusBadge
@@ -216,7 +216,7 @@ function TahapBimbinganWorkspace({
             }
             label={
               isCompletedStage
-                ? `${gatewayName} Lengkap`
+                ? 'Disetujui'
                 : isRework
                   ? 'Perlu Revisi Draf'
                   : hasDraft
@@ -504,7 +504,7 @@ function TahapBimbinganWorkspace({
 }
 
 export function BimbinganLog() {
-  const { user, activeCase, loading, refreshCases, quickSwitchRole } = useAuth();
+  const { user, activeCase, loading, refreshCases } = useAuth();
 
   const defaultTab =
     (activeCase?.stageNumber ?? 1) >= 6 ? 'BAB45' : 'BAB13';
@@ -516,8 +516,8 @@ export function BimbinganLog() {
 
   return (
     <AppShell
-      title="Bimbingan Draf & Log Digital"
-      subtitle="Tahap 4 (Bab 1-3, Gate AND2) dan Tahap 6 (Bab 4-5, Gate AND4) dengan kontrol ketepatan pengisian log <= 3 hari dan One-Click Validation dosen."
+      title="Bimbingan & Catatan Kemajuan"
+      subtitle="Unggah draf Bab 1-3 atau Bab 4-5 dan catat riwayat bimbingan bersama pembimbing."
     >
       {loading && !activeCase ? (
         <div className="space-y-4">
@@ -549,13 +549,6 @@ export function BimbinganLog() {
                     Buka Validasi Dosen
                   </Link>
                 )}
-                <button
-                  type="button"
-                  onClick={() => quickSwitchRole('mahasiswa', activeCase.mahasiswaId)}
-                  className="px-2.5 py-1 rounded-sm border border-utm text-utm bg-surface font-label font-medium hover:bg-utm-soft"
-                >
-                  Masuk sebagai Mahasiswa
-                </button>
               </div>
             </div>
           )}
@@ -569,7 +562,7 @@ export function BimbinganLog() {
                 value="BAB13"
                 className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-md text-xs font-label font-semibold text-muted data-[state=active]:bg-surface data-[state=active]:text-utm data-[state=active]:shadow-subtle transition-colors duration-150"
               >
-                <span>Tahap 4: Bimbingan Bab 1-3 (AND2)</span>
+                <span>Bimbingan Bab 1-3</span>
                 <StatusBadge
                   variant={
                     (activeCase.stageNumber ?? 1) > 4
@@ -591,7 +584,7 @@ export function BimbinganLog() {
                 value="BAB45"
                 className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-md text-xs font-label font-semibold text-muted data-[state=active]:bg-surface data-[state=active]:text-utm data-[state=active]:shadow-subtle transition-colors duration-150"
               >
-                <span>Tahap 6: Penelitian Bab 4-5 (AND4)</span>
+                <span>Bimbingan Bab 4-5</span>
                 <StatusBadge
                   variant={
                     (activeCase.stageNumber ?? 1) > 6

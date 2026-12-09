@@ -113,66 +113,64 @@ describe('QRCard', () => {
 });
 
 describe('WorkflowStepper', () => {
-  it('renders all 8 BPMN stages and marks done, active, and pending states accurately', () => {
+  it('renders all 6 simplified stages and marks done, active, and pending states accurately', () => {
     const { container } = render(
-      <WorkflowStepper currentStage="SEMPRO" stageNumber={5} stageStatus="ACTIVE" />
+      <WorkflowStepper currentStage="SEMPRO" stageStatus="ACTIVE" />
     );
 
-    expect(screen.getByText('1. Inisiasi & MBKM')).toBeInTheDocument();
-    expect(screen.getByText('5. Seminar Proposal')).toBeInTheDocument();
-    expect(screen.getByText('8. QR & Nilai Akhir')).toBeInTheDocument();
+    expect(screen.getByText('1. Pengajuan Skripsi')).toBeInTheDocument();
+    expect(screen.getByText('3. Seminar Proposal')).toBeInTheDocument();
+    expect(screen.getByText('6. Dokumen & Nilai')).toBeInTheDocument();
 
-    const step1 = container.querySelector('[data-stage-key="INITIATION"]');
-    const step4 = container.querySelector('[data-stage-key="BAB13_GUIDANCE"]');
-    const step5 = container.querySelector('[data-stage-key="SEMPRO"]');
-    const step8 = container.querySelector('[data-stage-key="FINAL_GRADING"]');
+    const step1 = container.querySelector('[data-stage-key="FORM_APPROVAL"]');
+    const step2 = container.querySelector('[data-stage-key="BAB13_GUIDANCE"]');
+    const step3 = container.querySelector('[data-stage-key="SEMPRO"]');
+    const step6 = container.querySelector('[data-stage-key="FINAL_GRADING"]');
 
     expect(step1).toHaveAttribute('data-stage-state', 'done');
-    expect(step4).toHaveAttribute('data-stage-state', 'done');
-    expect(step5).toHaveAttribute('data-stage-state', 'active');
-    expect(step5).toHaveAttribute('aria-current', 'step');
-    expect(step8).toHaveAttribute('data-stage-state', 'pending');
+    expect(step2).toHaveAttribute('data-stage-state', 'done');
+    expect(step3).toHaveAttribute('data-stage-state', 'active');
+    expect(step3).toHaveAttribute('aria-current', 'step');
+    expect(step6).toHaveAttribute('data-stage-state', 'pending');
   });
 
   it('renders blocked and rework states and handles stage clicks', () => {
     const onStageClick = vi.fn();
     const { container, rerender } = render(
       <WorkflowStepper
-        currentStage="API_VALIDATION"
-        stageNumber={2}
+        currentStage="INITIATION"
         stageStatus="GATEWAY_BLOCKED"
         onStageClick={onStageClick}
       />
     );
 
-    const step2 = container.querySelector('[data-stage-key="API_VALIDATION"]');
-    expect(step2).toHaveAttribute('data-stage-state', 'blocked');
-    expect(screen.getByText('Terblokir')).toBeInTheDocument();
+    const step1 = container.querySelector('[data-stage-key="INITIATION"]');
+    expect(step1).toHaveAttribute('data-stage-state', 'blocked');
+    expect(screen.getByText('Terkendala')).toBeInTheDocument();
 
-    fireEvent.click(step2);
+    fireEvent.click(step1);
     expect(onStageClick).toHaveBeenCalledTimes(1);
-    expect(onStageClick.mock.calls[0][0].key).toBe('API_VALIDATION');
+    expect(onStageClick.mock.calls[0][0].route).toBe('/mahasiswa/pengajuan');
 
     rerender(
       <WorkflowStepper
         currentStage="FORM_APPROVAL"
-        stageNumber={3}
         stageStatus="REWORK_REQUIRED"
       />
     );
 
-    const step3 = container.querySelector('[data-stage-key="FORM_APPROVAL"]');
-    expect(step3).toHaveAttribute('data-stage-state', 'rework');
-    expect(screen.getByText('Perlu Revisi')).toBeInTheDocument();
+    const stepForm = container.querySelector('[data-stage-key="FORM_APPROVAL"]');
+    expect(stepForm).toHaveAttribute('data-stage-state', 'rework');
+    expect(screen.getByText('Perbaikan')).toBeInTheDocument();
   });
 
-  it('marks all 8 stages done when currentStage is COMPLETED', () => {
+  it('marks all 6 stages done when currentStage is COMPLETED', () => {
     const { container } = render(
-      <WorkflowStepper currentStage="COMPLETED" stageNumber={9} stageStatus="COMPLETED" />
+      <WorkflowStepper currentStage="COMPLETED" stageStatus="COMPLETED" />
     );
 
     const stepNodes = container.querySelectorAll('[data-stage-state]');
-    expect(stepNodes).toHaveLength(8);
+    expect(stepNodes).toHaveLength(6);
     stepNodes.forEach((node) => {
       expect(node).toHaveAttribute('data-stage-state', 'done');
     });

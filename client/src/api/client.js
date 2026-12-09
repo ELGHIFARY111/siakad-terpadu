@@ -102,6 +102,10 @@ export const ujianApi = {
     apiClient
       .post(`/ujian/${caseId}/sempro/register`, toFormData(fileOrPayload))
       .then((res) => res.data),
+  accSempro: (caseId, payload) =>
+    apiClient.post(`/ujian/${caseId}/sempro/acc`, payload).then((res) => res.data),
+  scheduleBatch: (payload = {}) =>
+    apiClient.post('/ujian/schedule-batch', payload).then((res) => res.data),
   submitSemproResult: (caseId, payload) =>
     apiClient.post(`/ujian/${caseId}/sempro/result`, payload).then((res) => res.data),
   uploadSemproRevisi: (caseId, fileOrPayload) =>

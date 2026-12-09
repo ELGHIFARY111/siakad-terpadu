@@ -13,8 +13,8 @@ createRoot(document.getElementById('root')).render(
         <App />
         <Toaster
           position="bottom-right"
-          visibleToasts={1}
-          duration={2000}
+          visibleToasts={2}
+          duration={3500}
           toastOptions={{
             classNames: {
               toast: 'bg-surface border border-hairline text-ink shadow-subtle font-sans text-sm',

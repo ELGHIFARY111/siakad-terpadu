@@ -31,7 +31,7 @@ function formatSyncTime(iso) {
 }
 
 export function RevisiAkhir() {
-  const { user, activeCase, loading, refreshCases, quickSwitchRole } = useAuth();
+  const { user, activeCase, loading, refreshCases } = useAuth();
 
   const [finalFile, setFinalFile] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -92,8 +92,8 @@ export function RevisiAkhir() {
 
   return (
     <AppShell
-      title="Dokumen Akhir, QR Pengesahan & Nilai SIAKAD"
-      subtitle="Tahap 8 (Prinsip Standardize, Parallelize & Integrate): Penerbitan QR validasi digital, pengesahan paralel empat pihak AND6 (SLA 3 hari PP7), dan sinkronisasi nilai SIAKAD UTM."
+      title="Dokumen Akhir & Nilai"
+      subtitle="Unggah naskah skripsi final, terbitkan lembar pengesahan QR, dan pantau pengesahan nilai akhir."
     >
       {loading && !activeCase ? (
         <div className="space-y-4">
@@ -133,13 +133,6 @@ export function RevisiAkhir() {
                     Buka Ruang Penguji
                   </Link>
                 )}
-                <button
-                  type="button"
-                  onClick={() => quickSwitchRole('mahasiswa', activeCase.mahasiswaId)}
-                  className="px-2.5 py-1 rounded-sm border border-utm text-utm bg-surface font-label font-medium hover:bg-utm-soft"
-                >
-                  Masuk sebagai Mahasiswa
-                </button>
               </div>
             </div>
           )}
@@ -312,10 +305,10 @@ export function RevisiAkhir() {
                 <ShieldCheck className="w-4 h-4 text-utm" strokeWidth={1.75} aria-hidden="true" />
                 <div>
                   <h2 className="text-base font-heading font-semibold text-ink">
-                    Gate Paralel AND6: Pengesahan Nilai Akhir (SLA 3 Hari / PP7)
+                    Pengesahan Nilai Akhir (4 Penilai)
                   </h2>
                   <p className="text-xs text-muted mt-0.5">
-                    Jika melewati batas SLA 3 hari, sistem otomatis menerapkan draft nilai dari Berita Acara Sidang agar kelulusan tidak tertunda.
+                    Nilai akhir otomatis dihitung dan diterbitkan setelah keempat penilai mengesahkan nilai.
                   </p>
                 </div>
               </div>
@@ -360,7 +353,7 @@ export function RevisiAkhir() {
                     />
                   </div>
                   <div className="pt-2 border-t border-hairline flex items-center justify-between text-xs">
-                    <span className="text-subtle">Draft Nilai PP7</span>
+                    <span className="text-subtle">Draft Nilai</span>
                     <span className="font-mono tabular-nums font-semibold text-ink">
                       {item.draftScore !== null && item.draftScore !== undefined
                         ? item.draftScore
@@ -375,7 +368,7 @@ export function RevisiAkhir() {
               <div className="flex items-center gap-2 p-3 rounded-md bg-semantic-info-bg border border-semantic-info/30 text-xs text-semantic-info">
                 <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>
-                  Beralih ke peran Dosen Wali, Dospem Lain, dan Penguji (atau aktifkan simulasi SLA PP7 berakhir pada halaman Dosen Nilai) untuk menyelesaikan sinkronisasi nilai ke SIAKAD.
+                  Menunggu pengesahan nilai dari Dosen Wali, Dospem Lain, dan Penguji untuk menyelesaikan proses nilai akhir.
                 </span>
               </div>
             )}

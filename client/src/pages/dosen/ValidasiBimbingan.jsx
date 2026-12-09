@@ -69,8 +69,8 @@ export function ValidasiBimbingan() {
 
   return (
     <AppShell
-      title="Validasi Bimbingan Digital (AND2 & AND4)"
-      subtitle={`Periksa draf Bab 1-3 atau Bab 4-5 serta kepatuhan log bimbingan (<= 3 hari) sebagai ${roleLabel}.`}
+      title="Validasi Bimbingan Mahasiswa"
+      subtitle={`Periksa draf Bab 1-3 atau Bab 4-5 dan catatan bimbingan sebagai ${roleLabel}.`}
     >
       <div className="space-y-5">
         {loading && cases.length === 0 ? (
@@ -199,7 +199,7 @@ export function ValidasiBimbingan() {
                         Log Bimbingan Digital ({logs.length} entri)
                       </h3>
                       <span className="text-xs text-subtle">
-                        Kontrol PP4: input wajib &lt;= 3 hari pasca-bimbingan
+                        Catatan log bimbingan
                       </span>
                     </div>
 
