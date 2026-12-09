@@ -212,34 +212,34 @@ export function seedDatabase(db) {
     const insertUjian = db.prepare(`
       INSERT INTO ujian_sessions (
         case_id, jenis, attempt_no, status, tanggal, jam_slot, ruang, penguji_id,
-        naskah_path, naskah_name, acc_dp1, acc_dp2, hasil_keputusan, nilai_sempro, catatan_revisi, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        naskah_path, naskah_name, acc_dp1, acc_dp2, acc_prodi, hasil_keputusan, nilai_sempro, catatan_revisi, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    // Case 2: Sempro submitted and waiting advisor ACC (no room/date yet)
+    // Case 2: Sempro submitted and waiting ACC (DP1, DP2, Koorprodi)
     insertUjian.run(
       2, 'SEMPRO', 1, 'PENDING_ACC', '', '', '', null,
       'uploads/Proposal_Sempro_Ainul_240411100129.pdf', 'Proposal_Sempro_Ainul_240411100129.pdf',
-      null, null, null, null, '', nowIso
+      null, null, null, null, null, '', nowIso
     );
 
     // Case 3: Past passed SEMPRO + active scheduled SIDANG
     insertUjian.run(
       3, 'SEMPRO', 1, 'LULUS', '2026-11-18', '09:00 WIB', 'Ruang Seminar IF-204', 8,
       'uploads/Proposal_Sempro_Mutia_240411100159.pdf', 'Proposal_Sempro_Mutia_240411100159.pdf',
-      1, 1, 'lulus', 88, '', nowIso
+      1, 1, 1, 'lulus', 88, '', nowIso
     );
     insertUjian.run(
       3, 'SIDANG', 1, 'SCHEDULED', examDate, '11:00 WIB', 'Ruang Sidang R.303 FT UTM', 8,
       'uploads/Naskah_Sidang_Mutia_240411100159.pdf', 'Naskah_Sidang_Mutia_240411100159.pdf',
-      1, 1, null, null, '', nowIso
+      1, 1, 1, null, null, '', nowIso
     );
 
-    // Case 4: Sempro ACC'd by both advisors, waiting Prodi batch room scheduling
+    // Case 4: Sempro ACC'd by DP1, DP2, and Koorprodi, waiting Prodi manual room/examiner scheduling
     insertUjian.run(
       case4Id, 'SEMPRO', 1, 'READY_TO_SCHEDULE', '', '', '', null,
       'uploads/Proposal_Sempro_Salsa_240411100142.pdf', 'Proposal_Sempro_Salsa_240411100142.pdf',
-      1, 1, null, null, '', nowIso
+      1, 1, 1, null, null, '', nowIso
     );
 
     backfillExamPanels(db);

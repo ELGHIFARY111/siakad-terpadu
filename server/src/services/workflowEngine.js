@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { scheduleExam } from './autoScheduler.js';
 import { PANEL_ROLES } from '../db/examPanel.js';
 
 export const STAGE_INDEX_MAP = {
@@ -426,6 +425,7 @@ export function getEnrichedCase(db, caseId) {
       naskahUrl: toFileUrl(u.naskah_path),
       accDp1: toTriBool(u.acc_dp1),
       accDp2: toTriBool(u.acc_dp2),
+      accProdi: toTriBool(u.acc_prodi),
       accWali: toTriBool(c.posisi_dosen_wali === 'DP1' ? u.acc_dp1 : u.acc_dp2),
       accDospem: toTriBool(c.posisi_dosen_wali === 'DP1' ? u.acc_dp2 : u.acc_dp1),
       accCatatan: u.acc_catatan ?? '',
@@ -1180,6 +1180,7 @@ function insertExamApplication(db, caseId, jenis, fileMeta, { requireAcc = false
            naskah_name = ?,
            acc_dp1 = ?,
            acc_dp2 = ?,
+           acc_prodi = ?,
            acc_catatan = '',
            ketua_penguji_id = ?,
            dp2_id = ?
@@ -1188,6 +1189,7 @@ function insertExamApplication(db, caseId, jenis, fileMeta, { requireAcc = false
       initialStatus,
       file.filePath,
       file.fileName,
+      accVal,
       accVal,
       accVal,
       c.dp1_id,
@@ -1203,9 +1205,9 @@ function insertExamApplication(db, caseId, jenis, fileMeta, { requireAcc = false
     db.prepare(
       `INSERT INTO ujian_sessions (
         case_id, jenis, attempt_no, status, tanggal, jam_slot, ruang, penguji_id,
-        naskah_path, naskah_name, acc_dp1, acc_dp2, acc_catatan, created_at,
+        naskah_path, naskah_name, acc_dp1, acc_dp2, acc_prodi, acc_catatan, created_at,
         ketua_penguji_id, dp2_id, penguji_utama_id, penguji_anggota_id
-      ) VALUES (?, ?, ?, ?, '', '', '', NULL, ?, ?, ?, ?, '', ?, ?, ?, NULL, NULL)`
+      ) VALUES (?, ?, ?, ?, '', '', '', NULL, ?, ?, ?, ?, ?, '', ?, ?, ?, NULL, NULL)`
     ).run(
       caseId,
       jenis,
@@ -1213,6 +1215,7 @@ function insertExamApplication(db, caseId, jenis, fileMeta, { requireAcc = false
       initialStatus,
       file.filePath,
       file.fileName,
+      accVal,
       accVal,
       accVal,
       nowIso(),
@@ -1252,7 +1255,7 @@ export function registerSempro(db, caseId, fileMeta) {
 }
 
 /**
- * Stage 5 ACC Gate: Both advisors (DP1 & DP2) approve Sempro application -> READY_TO_SCHEDULE.
+ * Stage 5 ACC Gate: DP1, DP2, and Koordinator Prodi approve Sempro application -> READY_TO_SCHEDULE.
  */
 export function accSempro(db, caseId, { role: suppliedRole, actorId, approved, catatan = '' } = {}) {
   return db.transaction(() => {
@@ -1265,21 +1268,41 @@ export function accSempro(db, caseId, { role: suppliedRole, actorId, approved, c
       )
       .get(caseId);
     if (!session) {
-      throw new WorkflowError(422, 'Tidak ditemukan pengajuan Sempro yang sedang menunggu ACC pembimbing');
+      throw new WorkflowError(422, 'Tidak ditemukan pengajuan Sempro yang sedang menunggu ACC pembimbing atau Koorprodi');
     }
 
-    const role = normalizePanelRole(c, suppliedRole);
-    if (!['dp1', 'dp2'].includes(role)) {
-      throw new WorkflowError(403, 'ACC Sempro hanya dapat dilakukan oleh Dosen Pembimbing (DP 1 / DP 2)');
+    const isProdiRole = suppliedRole === 'prodi' || suppliedRole === 'koorprodi';
+    const role = isProdiRole ? 'prodi' : normalizePanelRole(c, suppliedRole);
+    if (!['dp1', 'dp2', 'prodi'].includes(role)) {
+      throw new WorkflowError(
+        403,
+        'ACC Sempro hanya dapat dilakukan oleh Dosen Pembimbing (DP 1 / DP 2) atau Koordinator Prodi'
+      );
     }
-    requirePanelRole(session, role, actorId);
+
+    let actorName;
+    if (role === 'prodi') {
+      if (actorId !== undefined) {
+        const prodiUser = db
+          .prepare("SELECT id, name FROM users WHERE id = ? AND role = 'prodi'")
+          .get(actorId);
+        if (!prodiUser) {
+          throw new WorkflowError(403, 'Akun Anda tidak memiliki akses Koordinator Prodi untuk ACC Sempro');
+        }
+        actorName = prodiUser.name;
+      } else {
+        actorName = getActorDisplayName(db, 'prodi', 'Koordinator Skripsi Prodi IF');
+      }
+    } else {
+      requirePanelRole(session, role, actorId);
+      actorName = examPanel(db, session)[role]?.name ?? role;
+    }
 
     if (typeof approved !== 'boolean') {
       throw new WorkflowError(422, 'Nilai approved harus berupa boolean');
     }
 
-    const col = role === 'dp1' ? 'acc_dp1' : 'acc_dp2';
-    const actorName = examPanel(db, session)[role]?.name ?? role;
+    const col = role === 'prodi' ? 'acc_prodi' : role === 'dp1' ? 'acc_dp1' : 'acc_dp2';
 
     if (!approved) {
       const note = String(catatan || 'Pengajuan Sempro perlu diperbaiki sebelum dijadwalkan').trim();
@@ -1314,9 +1337,10 @@ export function accSempro(db, caseId, { role: suppliedRole, actorId, approved, c
 
     db.prepare(`UPDATE ujian_sessions SET ${col} = 1 WHERE id = ?`).run(session.id);
     const refreshed = db.prepare('SELECT * FROM ujian_sessions WHERE id = ?').get(session.id);
-    const bothApproved = refreshed.acc_dp1 === 1 && refreshed.acc_dp2 === 1;
+    const allApproved =
+      refreshed.acc_dp1 === 1 && refreshed.acc_dp2 === 1 && refreshed.acc_prodi === 1;
 
-    if (bothApproved) {
+    if (allApproved) {
       db.prepare(
         `UPDATE ujian_sessions
          SET status = 'READY_TO_SCHEDULE',
@@ -1338,7 +1362,7 @@ export function accSempro(db, caseId, { role: suppliedRole, actorId, approved, c
         actionType: 'SEMPRO_ACC_COMPLETE',
         bpmnElement: 'ACC Sempro Lengkap',
         bpiPrinciple: 'Parallelize',
-        message: `Kedua pembimbing menyetujui pengajuan Sempro (${actorName}); siap dijadwalkan Prodi.`,
+        message: `Dospem 1, Dospem 2, dan Koordinator Prodi menyetujui pengajuan Sempro (${actorName}); siap dijadwalkan Prodi.`,
       });
     } else {
       db.prepare(
@@ -1352,7 +1376,7 @@ export function accSempro(db, caseId, { role: suppliedRole, actorId, approved, c
         actionType: 'SEMPRO_ACC_PARTIAL',
         bpmnElement: 'ACC Sempro',
         bpiPrinciple: 'Parallelize',
-        message: `${actorName} menyetujui pengajuan Sempro; menunggu ACC pembimbing lainnya.`,
+        message: `${actorName} menyetujui pengajuan Sempro; menunggu ACC pihak lainnya.`,
       });
     }
 
@@ -1360,72 +1384,140 @@ export function accSempro(db, caseId, { role: suppliedRole, actorId, approved, c
   }).immediate();
 }
 
+function buildOccupiedScheduleIndex(db) {
+  const occupiedRooms = new Set();
+  const occupiedLecturers = new Set();
+  const scheduled = db
+    .prepare(
+      `SELECT s.tanggal, s.jam_slot, s.ruang,
+              COALESCE(s.penguji_utama_id, s.penguji_id) AS penguji_utama_id,
+              s.penguji_anggota_id,
+              COALESCE(s.ketua_penguji_id, c.dp1_id) AS ketua_penguji_id,
+              COALESCE(s.dp2_id, c.dp2_id) AS dp2_id
+       FROM ujian_sessions s
+       JOIN skripsi_cases c ON c.id = s.case_id
+       WHERE s.status = 'SCHEDULED'`
+    )
+    .all();
+
+  for (const s of scheduled) {
+    if (!s.tanggal || !s.jam_slot) continue;
+    const slotKey = `${s.tanggal}|${String(s.jam_slot).trim().toLowerCase()}`;
+    if (s.ruang) {
+      occupiedRooms.add(`${slotKey}|${String(s.ruang).trim().toLowerCase()}`);
+    }
+    for (const lecturerId of [s.ketua_penguji_id, s.dp2_id, s.penguji_utama_id, s.penguji_anggota_id]) {
+      if (lecturerId != null) {
+        occupiedLecturers.add(`${slotKey}|${lecturerId}`);
+      }
+    }
+  }
+  return { occupiedRooms, occupiedLecturers };
+}
+
+function parseAndValidateManualAssignment(db, item, seenSessions, scheduleIndex) {
+  const sessionId = Number(item?.sessionId);
+  if (!Number.isInteger(sessionId) || sessionId <= 0) {
+    throw new WorkflowError(422, 'ID sesi ujian tidak valid untuk penjadwalan');
+  }
+  if (seenSessions.has(sessionId)) {
+    throw new WorkflowError(422, `Sesi ujian #${sessionId} dikirim lebih dari satu kali dalam batch`);
+  }
+  seenSessions.add(sessionId);
+
+  const row = db
+    .prepare(
+      `SELECT u.*, c.dp1_id, c.dp2_id, c.dosen_wali_id, c.dospem_lain_id
+       FROM ujian_sessions u
+       JOIN skripsi_cases c ON c.id = u.case_id
+       WHERE u.id = ?`
+    )
+    .get(sessionId);
+  if (!row || row.status !== 'READY_TO_SCHEDULE') {
+    throw new WorkflowError(422, `Sesi ujian #${sessionId} tidak berada dalam antrean Siap Dijadwalkan`);
+  }
+
+  const tanggal = String(item?.tanggal || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
+    throw new WorkflowError(422, 'Tanggal ujian wajib dipilih dengan format YYYY-MM-DD');
+  }
+  const jamSlot = String(item?.jamSlot || '').trim();
+  if (!jamSlot || jamSlot.length > 50) {
+    throw new WorkflowError(422, 'Jam / slot waktu ujian wajib diisi (maksimal 50 karakter)');
+  }
+  const ruang = String(item?.ruang || '').trim();
+  if (!ruang || ruang.length > 120) {
+    throw new WorkflowError(422, 'Ruangan ujian wajib dipilih atau diisi (maksimal 120 karakter)');
+  }
+
+  const leadId = Number(item?.pengujiUtamaId ?? item?.pengujiId);
+  const memberId = Number(item?.pengujiAnggotaId);
+  if (!Number.isInteger(leadId) || leadId <= 0 || !Number.isInteger(memberId) || memberId <= 0) {
+    throw new WorkflowError(422, 'Penguji Utama dan Penguji Anggota wajib dipilih untuk setiap pendaftar');
+  }
+  if (leadId === memberId) {
+    throw new WorkflowError(422, 'Penguji Utama dan Penguji Anggota harus dua dosen yang berbeda');
+  }
+
+  const chairId = row.dp1_id ?? row.dosen_wali_id;
+  const advisorId = row.dp2_id ?? row.dospem_lain_id;
+  if ([chairId, advisorId].includes(leadId) || [chairId, advisorId].includes(memberId)) {
+    throw new WorkflowError(422, 'Pembimbing mahasiswa tidak boleh merangkap sebagai dosen penguji');
+  }
+
+  const getUser = db.prepare('SELECT id, name, role FROM users WHERE id = ?');
+  const lead = getUser.get(leadId);
+  const member = getUser.get(memberId);
+  if (!lead || lead.role !== 'penguji' || !member || member.role !== 'penguji') {
+    throw new WorkflowError(422, 'Penguji Utama dan Penguji Anggota harus dipilih dari daftar dosen penguji');
+  }
+
+  const slotKey = `${tanggal}|${jamSlot.toLowerCase()}`;
+  const roomKey = `${slotKey}|${ruang.toLowerCase()}`;
+  if (scheduleIndex.occupiedRooms.has(roomKey)) {
+    throw new WorkflowError(409, `Bentrok ruangan: ${ruang} sudah digunakan pada ${tanggal} pukul ${jamSlot}`);
+  }
+
+  const involvedLecturers = [chairId, advisorId, lead.id, member.id].filter(Boolean);
+  for (const lecturerId of involvedLecturers) {
+    if (scheduleIndex.occupiedLecturers.has(`${slotKey}|${lecturerId}`)) {
+      const conflictUser = getUser.get(lecturerId);
+      throw new WorkflowError(
+        409,
+        `Bentrok jadwal dosen: ${conflictUser?.name || `Dosen #${lecturerId}`} sudah terjadwal pada ${tanggal} ${jamSlot}`
+      );
+    }
+  }
+
+  scheduleIndex.occupiedRooms.add(roomKey);
+  involvedLecturers.forEach((id) => scheduleIndex.occupiedLecturers.add(`${slotKey}|${id}`));
+
+  return { row, tanggal, jamSlot, ruang, chairId, advisorId, lead, member };
+}
+
 /**
- * Prodi Batch Auto-Scheduler: Assign conflict-free rooms, dates, slots, and examiners
- * after knowing all students ready for Sempro/Sidang.
+ * Prodi Manual Scheduler: Save Prodi's manual selections for rooms, dates, slots, and examiners
+ * after checking all READY_TO_SCHEDULE registrants for conflicts.
  */
-export function scheduleBatchExams(db, { jenis = 'ALL', startDate, sessionIds } = {}) {
+export function scheduleBatchExams(db, { assignments } = {}) {
   return db.transaction(() => {
-    const normalizedJenis = String(jenis || 'ALL').toUpperCase();
-    if (!['ALL', 'SEMPRO', 'SIDANG'].includes(normalizedJenis)) {
-      throw new WorkflowError(422, "Filter jenis penjadwalan harus 'ALL', 'SEMPRO', atau 'SIDANG'");
+    if (!Array.isArray(assignments) || assignments.length === 0) {
+      throw new WorkflowError(
+        422,
+        'Pilih tanggal, jam, ruangan, serta Penguji Utama dan Penguji Anggota secara manual terlebih dahulu'
+      );
     }
 
-    const conditions = ["u.status = 'READY_TO_SCHEDULE'"];
-    const params = [];
-
-    if (normalizedJenis !== 'ALL') {
-      conditions.push('u.jenis = ?');
-      params.push(normalizedJenis);
-    }
-
-    if (Array.isArray(sessionIds) && sessionIds.length > 0) {
-      const cleanIds = sessionIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
-      if (cleanIds.length > 0) {
-        conditions.push(`u.id IN (${cleanIds.map(() => '?').join(', ')})`);
-        params.push(...cleanIds);
-      }
-    }
-
-    const readyRows = db
-      .prepare(
-        `SELECT u.*, c.dosen_wali_id, c.dospem_lain_id, c.penguji_id
-         FROM ujian_sessions u
-         JOIN skripsi_cases c ON c.id = u.case_id
-         WHERE ${conditions.join(' AND ')}
-         ORDER BY u.id ASC`
-      )
-      .all(...params);
-
-    if (readyRows.length === 0) {
-      throw new WorkflowError(422, 'Belum ada pendaftar ujian yang siap dijadwalkan');
-    }
-
-    let parsedStartDate;
-    let useExactStartDate = false;
-    if (startDate) {
-      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startDate).trim());
-      if (!match) {
-        throw new WorkflowError(422, 'Format tanggal mulai tidak valid (gunakan YYYY-MM-DD)');
-      }
-      parsedStartDate = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-      useExactStartDate = true;
-    }
+    const scheduleIndex = buildOccupiedScheduleIndex(db);
+    const seenSessions = new Set();
+    const validated = assignments.map((item) =>
+      parseAndValidateManualAssignment(db, item, seenSessions, scheduleIndex)
+    );
 
     const prodiName = getActorDisplayName(db, 'prodi', 'Koordinator Skripsi Prodi IF');
     const scheduledSessions = [];
 
-    for (const row of readyRows) {
-      const scheduled = scheduleExam(db, {
-        caseId: row.case_id,
-        jenis: row.jenis,
-        pengujiId: row.penguji_id,
-        dosenWaliId: row.dosen_wali_id,
-        dospemLainId: row.dospem_lain_id,
-        startDate: parsedStartDate,
-        useExactStartDate,
-      });
-
+    for (const { row, tanggal, jamSlot, ruang, chairId, advisorId, lead, member } of validated) {
       db.prepare(
         `UPDATE ujian_sessions
          SET status = 'SCHEDULED',
@@ -1438,17 +1530,7 @@ export function scheduleBatchExams(db, { jenis = 'ALL', startDate, sessionIds } 
              penguji_utama_id = ?,
              penguji_anggota_id = ?
          WHERE id = ?`
-      ).run(
-        scheduled.tanggal,
-        scheduled.jamSlot,
-        scheduled.ruang,
-        scheduled.pengujiId,
-        scheduled.ketua_penguji.id,
-        scheduled.dp2.id,
-        scheduled.penguji_utama.id,
-        scheduled.penguji_anggota.id,
-        row.id
-      );
+      ).run(tanggal, jamSlot, ruang, lead.id, chairId, advisorId, lead.id, member.id, row.id);
 
       db.prepare(
         `UPDATE skripsi_cases
@@ -1457,24 +1539,37 @@ export function scheduleBatchExams(db, { jenis = 'ALL', startDate, sessionIds } 
              stage_status = 'WAITING_GATEWAY',
              updated_at = ?
          WHERE id = ?`
-      ).run(scheduled.pengujiId, scheduled.penguji_anggota.id, nowIso(), row.case_id);
+      ).run(lead.id, member.id, nowIso(), row.case_id);
 
       appendAuditLog(db, {
         caseId: row.case_id,
         actorRole: 'prodi',
         actorName: prodiName,
-        actionType: `${row.jenis}_BATCH_SCHEDULED`,
-        bpmnElement: `Penjadwalan Batch ${row.jenis}`,
-        bpiPrinciple: 'Automate',
-        message: `${row.jenis} (Percobaan #${row.attempt_no}) dijadwalkan oleh Prodi: ${scheduled.tanggal} ${scheduled.jamSlot} di ${scheduled.ruang}.`,
-        metadata: { sessionId: row.id, ...scheduled },
+        actionType: `${row.jenis}_MANUAL_SCHEDULED`,
+        bpmnElement: `Penjadwalan ${row.jenis} (Prodi)`,
+        bpiPrinciple: 'Control',
+        message: `${row.jenis} (Percobaan #${row.attempt_no}) dijadwalkan Prodi: ${tanggal} ${jamSlot} di ${ruang} (Penguji: ${lead.name}, ${member.name}).`,
+        metadata: {
+          sessionId: row.id,
+          tanggal,
+          jamSlot,
+          ruang,
+          pengujiUtamaId: lead.id,
+          pengujiAnggotaId: member.id,
+        },
       });
 
       scheduledSessions.push({
         sessionId: row.id,
         caseId: row.case_id,
         jenis: row.jenis,
-        ...scheduled,
+        tanggal,
+        jamSlot,
+        ruang,
+        pengujiId: lead.id,
+        pengujiName: lead.name,
+        pengujiAnggotaId: member.id,
+        pengujiAnggotaName: member.name,
       });
     }
 

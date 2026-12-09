@@ -174,6 +174,7 @@ CREATE TABLE IF NOT EXISTS ujian_sessions (
   naskah_name TEXT,
   acc_dp1 INTEGER,
   acc_dp2 INTEGER,
+  acc_prodi INTEGER,
   acc_catatan TEXT NOT NULL DEFAULT '',
   hasil_keputusan TEXT CHECK (hasil_keputusan IN ('lulus', 'revisi', 'mengulang')),
   nilai_sempro REAL,
@@ -265,6 +266,7 @@ function migrateUjianSessionsTable(db) {
       'naskah_name',
       'acc_dp1',
       'acc_dp2',
+      'acc_prodi',
       'acc_catatan',
       'hasil_keputusan',
       'nilai_sempro',
@@ -312,6 +314,7 @@ function migrateUjianSessionsTable(db) {
             naskah_name TEXT,
             acc_dp1 INTEGER,
             acc_dp2 INTEGER,
+            acc_prodi INTEGER,
             acc_catatan TEXT NOT NULL DEFAULT '',
             hasil_keputusan TEXT CHECK (hasil_keputusan IN ('lulus', 'revisi', 'mengulang')),
             nilai_sempro REAL,
@@ -342,6 +345,10 @@ function migrateUjianSessionsTable(db) {
   const cols = new Set(db.prepare('PRAGMA table_info(ujian_sessions)').all().map((c) => c.name));
   if (!cols.has('acc_dp1')) db.exec('ALTER TABLE ujian_sessions ADD COLUMN acc_dp1 INTEGER');
   if (!cols.has('acc_dp2')) db.exec('ALTER TABLE ujian_sessions ADD COLUMN acc_dp2 INTEGER');
+  if (!cols.has('acc_prodi')) {
+    db.exec('ALTER TABLE ujian_sessions ADD COLUMN acc_prodi INTEGER');
+    db.exec("UPDATE ujian_sessions SET acc_prodi = 1 WHERE status NOT IN ('PENDING_ACC', 'REJECTED_ACC')");
+  }
   if (!cols.has('acc_catatan')) db.exec("ALTER TABLE ujian_sessions ADD COLUMN acc_catatan TEXT NOT NULL DEFAULT ''");
 }
 

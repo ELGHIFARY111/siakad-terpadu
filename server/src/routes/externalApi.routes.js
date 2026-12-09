@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { Router } from 'express';
 import { seedDatabase } from '../db/seed.js';
+import { CANDIDATE_ROOMS, CANDIDATE_SLOTS } from '../services/autoScheduler.js';
 import {
   WorkflowError,
   examPanel,
@@ -205,6 +206,8 @@ export function createExternalRouter(db) {
                 c.dosen_wali_id,
                 c.dospem_lain_id,
                 c.posisi_wali,
+                c.dp1_id,
+                c.dp2_id,
                 m.name AS mahasiswa_name,
                 m.nidn_or_nim AS mahasiswa_nim,
                 p.name AS penguji_name,
@@ -243,6 +246,9 @@ export function createExternalRouter(db) {
       dospemLainName: s.dospem_lain_name ?? null,
       accDp1: s.acc_dp1 === null || s.acc_dp1 === undefined ? null : Boolean(s.acc_dp1),
       accDp2: s.acc_dp2 === null || s.acc_dp2 === undefined ? null : Boolean(s.acc_dp2),
+      accProdi: s.acc_prodi === null || s.acc_prodi === undefined ? null : Boolean(s.acc_prodi),
+      dp1Id: s.ketua_penguji_id ?? s.dp1_id,
+      dp2Id: s.dp2_id,
       accWali: (() => {
         const val = s.posisi_wali === 'Dospem 2' ? s.acc_dp2 : s.acc_dp1;
         return val === null || val === undefined ? null : Boolean(val);
@@ -259,7 +265,17 @@ export function createExternalRouter(db) {
       createdAt: s.created_at,
     }));
 
-    return res.json({ schedules });
+    const examiners = db
+      .prepare("SELECT id, name, nidn_or_nim FROM users WHERE role = 'penguji' ORDER BY id ASC")
+      .all()
+      .map((u) => ({ id: u.id, name: u.name, nip: u.nidn_or_nim }));
+
+    return res.json({
+      schedules,
+      examiners,
+      rooms: CANDIDATE_ROOMS,
+      slots: CANDIDATE_SLOTS,
+    });
   });
 
   return router;

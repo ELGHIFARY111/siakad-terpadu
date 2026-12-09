@@ -83,6 +83,9 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(c2.ujianSessions.length, 1);
       assert.equal(c2.ujianSessions[0].jenis, 'SEMPRO');
       assert.equal(c2.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(c2.ujianSessions[0].accDp1, null);
+      assert.equal(c2.ujianSessions[0].accDp2, null);
+      assert.equal(c2.ujianSessions[0].accProdi, null);
       assert.equal(c2.ujianSessions[0].tanggal, null);
       assert.equal(c2.ujianSessions[0].ruang, null);
 
@@ -101,6 +104,7 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(c4.ujianSessions[0].status, 'READY_TO_SCHEDULE');
       assert.equal(c4.ujianSessions[0].accDp1, true);
       assert.equal(c4.ujianSessions[0].accDp2, true);
+      assert.equal(c4.ujianSessions[0].accProdi, true);
     });
 
     it('returns full SkripsiCaseDTO shape and filters by mahasiswaId', () => {
@@ -364,11 +368,12 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
     });
   });
 
-  describe('Sempro ACC Gate, Deferred Batch Scheduling & Stage 5 (SEMPRO)', () => {
-    it('requires advisor ACC on Sempro submission before entering Prodi batch scheduling queue', () => {
+  describe('Sempro ACC Gate (DP1 + DP2 + Koorprodi) & Manual Prodi Scheduling', () => {
+    it('requires DP1, DP2, and Koorprodi ACC before entering READY_TO_SCHEDULE and requires manual Prodi schedule', () => {
       // Seeded Case 2 starts at SEMPRO with PENDING_ACC
       const initial2 = getEnrichedCase(db, 2);
       assert.equal(initial2.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(initial2.ujianSessions[0].accProdi, null);
       assert.equal(initial2.ujianSessions[0].tanggal, null);
       assert.equal(initial2.ujianSessions[0].ruang, null);
 
@@ -378,22 +383,36 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         (err) => err instanceof WorkflowError && err.statusCode === 422
       );
 
-      // Penguji cannot ACC Sempro
+      // Penguji cannot ACC Sempro; wrong actor cannot ACC as Prodi
       assert.throws(
         () => accSempro(db, 2, { role: 'penguji_utama', actorId: 8, approved: true }),
         (err) => err instanceof WorkflowError && err.statusCode === 403
       );
+      assert.throws(
+        () => accSempro(db, 2, { role: 'prodi', actorId: 4, approved: true }),
+        (err) => err instanceof WorkflowError && err.statusCode === 403
+      );
 
-      // DP2 rejects -> REJECTED_ACC + REWORK_REQUIRED -> student resubmits -> PENDING_ACC
+      // DP1 + DP2 ACC alone keep status PENDING_ACC until Koorprodi also gives ACC
+      const acc1 = accSempro(db, 2, { role: 'dosen_wali', actorId: 4, approved: true });
+      assert.equal(acc1.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(acc1.ujianSessions[0].accDp1, true);
+
+      const acc2 = accSempro(db, 2, { role: 'dospem_lain', actorId: 5, approved: true });
+      assert.equal(acc2.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(acc2.ujianSessions[0].accDp2, true);
+      assert.equal(acc2.ujianSessions[0].accProdi, null);
+
+      // Koorprodi rejects -> REJECTED_ACC + REWORK_REQUIRED -> student resubmits resetting all 3 ACC flags
       const rejected = accSempro(db, 2, {
-        role: 'dospem_lain',
-        actorId: 5,
+        role: 'prodi',
+        actorId: 7,
         approved: false,
-        catatan: 'Perbaiki Bab 3 metode terlebih dahulu',
+        catatan: 'Lengkapi Bab 3 sesuai arahan Koorprodi',
       });
       assert.equal(rejected.stageStatus, 'REWORK_REQUIRED');
       assert.equal(rejected.ujianSessions[0].status, 'REJECTED_ACC');
-      assert.match(rejected.ujianSessions[0].accCatatan, /Bab 3/);
+      assert.match(rejected.ujianSessions[0].accCatatan, /Koorprodi/);
 
       const resubmitted = registerSempro(db, 2, {
         fileName: 'proposal_ainul_revisi_acc.pdf',
@@ -402,18 +421,116 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(resubmitted.ujianSessions[0].status, 'PENDING_ACC');
       assert.equal(resubmitted.ujianSessions[0].accDp1, null);
       assert.equal(resubmitted.ujianSessions[0].accDp2, null);
+      assert.equal(resubmitted.ujianSessions[0].accProdi, null);
 
-      // Both DP1 and DP2 ACC -> READY_TO_SCHEDULE (still no room/time until Prodi runs batch)
-      const acc1 = accSempro(db, 2, { role: 'dosen_wali', actorId: 4, approved: true });
-      assert.equal(acc1.ujianSessions[0].status, 'PENDING_ACC');
-      assert.equal(acc1.ujianSessions[0].accDp1, true);
+      // DP1 + DP2 + Koorprodi ACC -> READY_TO_SCHEDULE (still no auto-assigned room/time)
+      accSempro(db, 2, { role: 'dosen_wali', actorId: 4, approved: true });
+      accSempro(db, 2, { role: 'dospem_lain', actorId: 5, approved: true });
+      const accProdiDone = accSempro(db, 2, { role: 'prodi', actorId: 7, approved: true });
+      assert.equal(accProdiDone.ujianSessions[0].status, 'READY_TO_SCHEDULE');
+      assert.equal(accProdiDone.ujianSessions[0].accProdi, true);
+      assert.equal(accProdiDone.ujianSessions[0].tanggal, null);
 
-      const acc2 = accSempro(db, 2, { role: 'dospem_lain', actorId: 5, approved: true });
-      assert.equal(acc2.ujianSessions[0].status, 'READY_TO_SCHEDULE');
-      assert.equal(acc2.ujianSessions[0].tanggal, null);
+      // Scheduling without manual assignments must be rejected (no silent auto-fill)
+      assert.throws(
+        () => scheduleBatchExams(db, { jenis: 'ALL' }),
+        (err) => err instanceof WorkflowError && err.statusCode === 422
+      );
 
-      // Batch schedule all READY_TO_SCHEDULE sessions (Case 2 + seeded Case 4) without conflict
-      const batchResult = scheduleBatchExams(db, { jenis: 'ALL' });
+      const case2SessionId = accProdiDone.ujianSessions[0].id;
+      const case4SessionId = getEnrichedCase(db, 4).ujianSessions[0].id;
+
+      // Rejects conflicting room in same batch
+      assert.throws(
+        () =>
+          scheduleBatchExams(db, {
+            assignments: [
+              {
+                sessionId: case2SessionId,
+                tanggal: '2026-12-21',
+                jamSlot: '09:00 WIB',
+                ruang: 'Ruang Seminar IF-204',
+                pengujiUtamaId: 8,
+                pengujiAnggotaId: 10,
+              },
+              {
+                sessionId: case4SessionId,
+                tanggal: '2026-12-21',
+                jamSlot: '09:00 WIB',
+                ruang: 'Ruang Seminar IF-204',
+                pengujiUtamaId: 11,
+                pengujiAnggotaId: 10,
+              },
+            ],
+          }),
+        (err) => err instanceof WorkflowError && err.statusCode === 409
+      );
+
+      // Rejects duplicate examiner or advisor serving as examiner
+      assert.throws(
+        () =>
+          scheduleBatchExams(db, {
+            assignments: [
+              {
+                sessionId: case2SessionId,
+                tanggal: '2026-12-21',
+                jamSlot: '09:00 WIB',
+                ruang: 'Ruang Seminar IF-204',
+                pengujiUtamaId: 8,
+                pengujiAnggotaId: 8,
+              },
+            ],
+          }),
+        (err) => err instanceof WorkflowError && err.statusCode === 422
+      );
+
+      // Rejects conflicting lecturer/examiner across different rooms at the same slot
+      assert.throws(
+        () =>
+          scheduleBatchExams(db, {
+            assignments: [
+              {
+                sessionId: case2SessionId,
+                tanggal: '2026-12-21',
+                jamSlot: '09:00 WIB',
+                ruang: 'Lab RPL FT-UTM',
+                pengujiUtamaId: 8,
+                pengujiAnggotaId: 10,
+              },
+              {
+                sessionId: case4SessionId,
+                tanggal: '2026-12-21',
+                jamSlot: '09:00 WIB',
+                ruang: 'Ruang Seminar IF-204',
+                pengujiUtamaId: 10,
+                pengujiAnggotaId: 11,
+              },
+            ],
+          }),
+        (err) => err instanceof WorkflowError && err.statusCode === 409
+      );
+
+      // Manual schedule both Case 2 and seeded Case 4 with Prodi's chosen rooms, slots, and examiners
+      const batchResult = scheduleBatchExams(db, {
+        assignments: [
+          {
+            sessionId: case2SessionId,
+            tanggal: '2026-12-21',
+            jamSlot: '09:00 WIB',
+            ruang: 'Lab RPL FT-UTM',
+            pengujiUtamaId: 10,
+            pengujiAnggotaId: 11,
+          },
+          {
+            sessionId: case4SessionId,
+            tanggal: '2026-12-21',
+            jamSlot: '11:00 WIB',
+            ruang: 'Ruang Seminar IF-204',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      });
       assert.equal(batchResult.scheduledCount, 2);
 
       const scheduledCase2 = getEnrichedCase(db, 2);
@@ -421,13 +538,18 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       const s2 = scheduledCase2.ujianSessions[0];
       const s4 = scheduledCase4.ujianSessions[0];
       assert.equal(s2.status, 'SCHEDULED');
+      assert.equal(s2.tanggal, '2026-12-21');
+      assert.equal(s2.jamSlot, '09:00 WIB');
+      assert.equal(s2.ruang, 'Lab RPL FT-UTM');
+      assert.equal(s2.majelis.penguji_utama.id, 10);
+      assert.equal(s2.majelis.penguji_anggota.id, 11);
+
       assert.equal(s4.status, 'SCHEDULED');
-      assert.ok(CANDIDATE_ROOMS.includes(s2.ruang));
-      assert.ok(CANDIDATE_SLOTS.includes(s2.jamSlot));
-      assert.ok(s2.majelis.penguji_utama?.id && s2.majelis.penguji_anggota?.id);
-      if (s2.tanggal === s4.tanggal && s2.jamSlot === s4.jamSlot) {
-        assert.notEqual(s2.ruang, s4.ruang);
-      }
+      assert.equal(s4.tanggal, '2026-12-21');
+      assert.equal(s4.jamSlot, '11:00 WIB');
+      assert.equal(s4.ruang, 'Ruang Seminar IF-204');
+      assert.equal(s4.majelis.penguji_utama.id, 8);
+      assert.equal(s4.majelis.penguji_anggota.id, 10);
     });
 
     it('avoids both room conflicts and lecturer conflicts against existing SCHEDULED sessions', () => {
@@ -467,10 +589,22 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(differentLecturers.ruang, 'Ruang Sidang R.302 FT UTM');
     });
 
-    it('supports mengulang -> re-ACC -> batch reschedule and revisi AND3 validation on Case 2', () => {
+    it('supports mengulang -> re-ACC -> manual reschedule and revisi AND3 validation on Case 2', () => {
       accSempro(db, 2, { role: 'dosen_wali', actorId: 4, approved: true });
       accSempro(db, 2, { role: 'dospem_lain', actorId: 5, approved: true });
-      scheduleBatchExams(db, { jenis: 'SEMPRO' });
+      const ready1 = accSempro(db, 2, { role: 'prodi', actorId: 7, approved: true });
+      scheduleBatchExams(db, {
+        assignments: [
+          {
+            sessionId: ready1.ujianSessions[0].id,
+            tanggal: '2026-12-22',
+            jamSlot: '09:00 WIB',
+            ruang: 'Ruang Seminar IF-204',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      });
 
       const mengulang = submitSemproResult(db, 2, {
         actorId: 4,
@@ -482,7 +616,7 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(mengulang.stageStatus, 'REWORK_REQUIRED');
       assert.equal(mengulang.ujianSessions[0].status, 'MENGULANG');
 
-      // Re-apply attempt 2 -> ACC -> batch schedule
+      // Re-apply attempt 2 -> ACC x3 -> manual reschedule
       const attempt2 = registerSempro(db, 2, {
         fileName: 'proposal_ainul_attempt2.pdf',
         filePath: 'uploads/proposal_ainul_attempt2.pdf',
@@ -493,7 +627,19 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
 
       accSempro(db, 2, { role: 'dosen_wali', actorId: 4, approved: true });
       accSempro(db, 2, { role: 'dospem_lain', actorId: 5, approved: true });
-      scheduleBatchExams(db, { jenis: 'SEMPRO' });
+      accSempro(db, 2, { role: 'prodi', actorId: 7, approved: true });
+      scheduleBatchExams(db, {
+        assignments: [
+          {
+            sessionId: attempt2.ujianSessions[1].id,
+            tanggal: '2026-12-23',
+            jamSlot: '11:00 WIB',
+            ruang: 'Ruang Sidang R.302 FT UTM',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      });
 
       // Revisi path + AND3
       const revisi = submitSemproResult(db, 2, {
@@ -542,7 +688,18 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(registered.ujianSessions[0].status, 'READY_TO_SCHEDULE');
       assert.equal(registered.ujianSessions[0].tanggal, null);
 
-      scheduleBatchExams(db, { jenis: 'SIDANG' });
+      scheduleBatchExams(db, {
+        assignments: [
+          {
+            sessionId: registered.ujianSessions[0].id,
+            tanggal: '2026-12-24',
+            jamSlot: '09:00 WIB',
+            ruang: 'Ruang Sidang Utama FT-101 UTM',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      });
       const scheduledCase1 = getEnrichedCase(db, 1);
       assert.equal(scheduledCase1.ujianSessions[0].status, 'SCHEDULED');
       assert.ok(scheduledCase1.ujianSessions[0].ruang);
@@ -672,7 +829,7 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       validateBimbinganParallel(db, 1, { tahap: 'BAB13', role: 'dosen_wali', approved: true });
       validateBimbinganParallel(db, 1, { tahap: 'BAB13', role: 'dospem_lain', approved: true });
 
-      // Stage 5: Sempro submit -> ACC x2 -> Batch schedule -> direct lulus
+      // Stage 5: Sempro submit -> ACC x3 -> Manual schedule -> direct lulus
       const semproReg = registerSempro(db, 1, {
         fileName: 'sempro_elghifary.pdf',
         filePath: 'uploads/sempro_elghifary.pdf',
@@ -681,7 +838,19 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(semproReg.ujianSessions[0].status, 'PENDING_ACC');
       accSempro(db, 1, { role: 'dosen_wali', actorId: 4, approved: true });
       accSempro(db, 1, { role: 'dospem_lain', actorId: 5, approved: true });
-      scheduleBatchExams(db, { jenis: 'SEMPRO' });
+      accSempro(db, 1, { role: 'prodi', actorId: 7, approved: true });
+      scheduleBatchExams(db, {
+        assignments: [
+          {
+            sessionId: semproReg.ujianSessions[0].id,
+            tanggal: '2026-12-21',
+            jamSlot: '09:00 WIB',
+            ruang: 'Ruang Seminar IF-204',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      });
 
       const afterSempro = submitSemproResult(db, 1, {
         keputusan: 'lulus',
@@ -720,12 +889,23 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       });
       assert.equal(readySidang.currentStage, 'SIDANG');
 
-      // Stage 7: Sidang -> Mengulang -> Re-register -> Batch schedule -> Revisi -> AND5 -> Stage 8
-      registerSidang(db, 1, {
+      // Stage 7: Sidang -> Mengulang -> Re-register -> Manual schedule -> Revisi -> AND5 -> Stage 8
+      const sidang1 = registerSidang(db, 1, {
         fileName: 'sidang_attempt1.pdf',
         filePath: 'uploads/sidang_attempt1.pdf',
       });
-      scheduleBatchExams(db, { jenis: 'SIDANG' });
+      scheduleBatchExams(db, {
+        assignments: [
+          {
+            sessionId: sidang1.ujianSessions.at(-1).id,
+            tanggal: '2026-12-28',
+            jamSlot: '09:00 WIB',
+            ruang: 'Ruang Sidang R.302 FT UTM',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      });
       const sidangFail = submitSidangResult(db, 1, {
         keputusan: 'mengulang',
         draftNilaiWali: 55,
@@ -743,7 +923,18 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(sidangAttempt2.length, 2);
       assert.equal(sidangAttempt2[1].attemptNo, 2);
       assert.equal(sidangAttempt2[1].status, 'READY_TO_SCHEDULE');
-      scheduleBatchExams(db, { jenis: 'SIDANG' });
+      scheduleBatchExams(db, {
+        assignments: [
+          {
+            sessionId: sidangAttempt2[1].id,
+            tanggal: '2026-12-29',
+            jamSlot: '11:00 WIB',
+            ruang: 'Ruang Sidang R.303 FT UTM',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      });
 
       submitSidangResult(db, 1, {
         keputusan: 'revisi',

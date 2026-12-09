@@ -71,6 +71,10 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
   });
 
   function panelPost(url, role = 'dp1') {
+    if (role === 'prodi') {
+      const prodiUser = db.prepare("SELECT id FROM users WHERE role = 'prodi' ORDER BY id ASC LIMIT 1").get();
+      return request(app).post(url).set('Authorization', `Bearer ${createDemoToken({ id: prodiUser.id })}`);
+    }
     const [, id] = /\/(\d+)\//.exec(url);
     const column = { dp1: 'ketua_penguji_id', dp2: 'dp2_id', penguji_utama: 'penguji_utama_id',
       penguji_anggota: 'penguji_anggota_id', dosen_wali: 'dosen_wali_id', dospem_lain: 'dospem_lain_id',
@@ -491,7 +495,7 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
       assert.equal(bab13Done.body.data.bab13.waliValid, true);
       assert.equal(bab13Done.body.data.bab13.dospemValid, true);
 
-      // Stage 5: Sempro submit (PENDING_ACC) -> ACC x2 (READY_TO_SCHEDULE) -> Batch schedule -> result
+      // Stage 5: Sempro submit (PENDING_ACC) -> ACC x3 (DP1 + DP2 + Koorprodi) -> Manual schedule -> result
       const semproReg = await request(app)
         .post('/api/ujian/1/sempro/register')
         .attach('file', SAMPLE_PDF_BUFFER, {
@@ -507,16 +511,39 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
       await panelPost('/api/ujian/1/sempro/acc', 'dp1')
         .send({ role: 'dp1', approved: true })
         .expect(200);
-      const semproAccDone = await panelPost('/api/ujian/1/sempro/acc', 'dp2')
+      const afterDp2Acc = await panelPost('/api/ujian/1/sempro/acc', 'dp2')
         .send({ role: 'dp2', approved: true })
         .expect(200);
+      assert.equal(afterDp2Acc.body.data.ujianSessions[0].status, 'PENDING_ACC');
+
+      const semproAccDone = await panelPost('/api/ujian/1/sempro/acc', 'prodi')
+        .send({ role: 'prodi', approved: true })
+        .expect(200);
       assert.equal(semproAccDone.body.data.ujianSessions[0].status, 'READY_TO_SCHEDULE');
+      assert.equal(semproAccDone.body.data.ujianSessions[0].accProdi, true);
+
+      // Schedules metadata exposes examiners, rooms, and slots for Prodi manual assignment
+      const metaRes = await request(app).get('/api/external/schedules').expect(200);
+      assert.ok(Array.isArray(metaRes.body.examiners) && metaRes.body.examiners.length >= 2);
+      assert.ok(Array.isArray(metaRes.body.rooms) && metaRes.body.rooms.length >= 1);
+      assert.ok(Array.isArray(metaRes.body.slots) && metaRes.body.slots.length >= 1);
 
       const batchScheduled = await request(app)
         .post('/api/ujian/schedule-batch')
-        .send({ jenis: 'SEMPRO' })
+        .send({
+          assignments: [
+            {
+              sessionId: semproAccDone.body.data.ujianSessions[0].id,
+              tanggal: '2026-12-21',
+              jamSlot: '09:00 WIB',
+              ruang: 'Ruang Seminar IF-204',
+              pengujiUtamaId: metaRes.body.examiners[0].id,
+              pengujiAnggotaId: metaRes.body.examiners[1].id,
+            },
+          ],
+        })
         .expect(200);
-      assert.ok(batchScheduled.body.scheduledCount >= 1);
+      assert.equal(batchScheduled.body.scheduledCount, 1);
 
       const case1AfterSchedule = await request(app).get('/api/skripsi/1').expect(200);
       assert.equal(case1AfterSchedule.body.data.ujianSessions[0].status, 'SCHEDULED');
@@ -602,7 +629,18 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
 
       await request(app)
         .post('/api/ujian/schedule-batch')
-        .send({ jenis: 'SIDANG' })
+        .send({
+          assignments: [
+            {
+              sessionId: sidangPending.id,
+              tanggal: '2026-12-28',
+              jamSlot: '11:00 WIB',
+              ruang: 'Ruang Sidang R.303 FT UTM',
+              pengujiUtamaId: metaRes.body.examiners[0].id,
+              pengujiAnggotaId: metaRes.body.examiners[1].id,
+            },
+          ],
+        })
         .expect(200);
       const case1WithSidang = await request(app).get('/api/skripsi/1').expect(200);
       const sidangSession = case1WithSidang.body.data.ujianSessions.find(
@@ -721,16 +759,31 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
     });
 
     it('handles Sempro & Sidang revision loops (AND3, AND5) and rejects bypassing AND6 over HTTP', async () => {
-      // Seeded Case 2 (SEMPRO PENDING_ACC): ACC x2 -> batch schedule -> revisi -> upload revisi -> AND3 -> BAB45_RESEARCH
+      // Seeded Case 2 (SEMPRO PENDING_ACC): ACC x3 (DP1 + DP2 + Koorprodi) -> manual schedule -> revisi -> AND3 -> BAB45_RESEARCH
       await panelPost('/api/ujian/2/sempro/acc', 'dp1')
         .send({ role: 'dp1', approved: true })
         .expect(200);
       await panelPost('/api/ujian/2/sempro/acc', 'dp2')
         .send({ role: 'dp2', approved: true })
         .expect(200);
+      const case2Ready = await panelPost('/api/ujian/2/sempro/acc', 'prodi')
+        .send({ role: 'prodi', approved: true })
+        .expect(200);
+      const schedMeta = await request(app).get('/api/external/schedules').expect(200);
       await request(app)
         .post('/api/ujian/schedule-batch')
-        .send({ jenis: 'SEMPRO' })
+        .send({
+          assignments: [
+            {
+              sessionId: case2Ready.body.data.ujianSessions[0].id,
+              tanggal: '2026-12-22',
+              jamSlot: '13:30 WIB',
+              ruang: 'Ruang Sidang R.302 FT UTM',
+              pengujiUtamaId: schedMeta.body.examiners[0].id,
+              pengujiAnggotaId: schedMeta.body.examiners[1].id,
+            },
+          ],
+        })
         .expect(200);
 
       await panelPost('/api/ujian/2/sempro/result')

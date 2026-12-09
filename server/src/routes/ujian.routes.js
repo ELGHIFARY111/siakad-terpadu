@@ -27,7 +27,7 @@ export function createUjianRouter(db) {
   router.post('/schedule-batch', (req, res) => {
     const result = scheduleBatchExams(db, req.body || {});
     return res.json({
-      message: `${result.scheduledCount} sesi ujian berhasil dijadwalkan bebas bentrok oleh Prodi.`,
+      message: `${result.scheduledCount} sesi ujian berhasil dijadwalkan oleh Prodi.`,
       ...result,
     });
   });
@@ -36,7 +36,7 @@ export function createUjianRouter(db) {
     const caseId = parsePositiveInt(req.params.caseId, 'Case ID');
     const data = registerSempro(db, caseId, toFileMeta(req.file));
     return res.json({
-      message: 'Pengajuan Seminar Proposal dikirim dan menunggu ACC Pembimbing sebelum dijadwalkan Prodi.',
+      message: 'Pengajuan Seminar Proposal dikirim dan menunggu ACC DP 1, DP 2, dan Koorprodi sebelum dijadwalkan.',
       data,
     });
   });
@@ -47,9 +47,9 @@ export function createUjianRouter(db) {
     const latest = [...(data.ujianSessions || [])]
       .reverse()
       .find((s) => s.jenis === 'SEMPRO');
-    let message = 'Persetujuan ACC Sempro dicatat; menunggu pembimbing lainnya.';
+    let message = 'Persetujuan ACC Sempro dicatat; menunggu ACC pihak lainnya.';
     if (latest?.status === 'READY_TO_SCHEDULE') {
-      message = 'Pengajuan Sempro telah di-ACC penuh dan masuk antrean penjadwalan Prodi.';
+      message = 'Pengajuan Sempro telah di-ACC penuh (DP 1, DP 2, dan Koorprodi) dan masuk antrean penjadwalan Prodi.';
     } else if (latest?.status === 'REJECTED_ACC') {
       message = 'Pengajuan Sempro dikembalikan kepada mahasiswa untuk perbaikan.';
     }
