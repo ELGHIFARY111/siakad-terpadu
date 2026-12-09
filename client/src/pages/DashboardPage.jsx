@@ -86,8 +86,8 @@ function buildRoleNextAction(role, activeCase, cases, notifications = []) {
 
     if (stage === 'SEMPRO' && sempro?.status === 'PENDING_ACC') {
       return {
-        title: 'Pengajuan Sempro Menunggu ACC Pembimbing',
-        description: 'Proposal Anda sedang ditinjau dosen pembimbing untuk ACC sebelum dijadwalkan Prodi.',
+        title: 'Pengajuan Sempro Menunggu ACC',
+        description: 'Proposal Anda menunggu ACC Dospem 1, Dospem 2, dan Koordinator Prodi sebelum dijadwalkan.',
         ctaLabel: 'Pantau Status ACC',
         route,
         badgeVariant: 'waiting',

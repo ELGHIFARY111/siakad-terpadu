@@ -176,6 +176,7 @@ export function getNotificationsForUser(cases = [], user) {
     for (const c of cases) {
       const name = c.mahasiswa?.name || 'Mahasiswa';
       const nim = c.mahasiswa?.nim || '-';
+      const sempro = findLatestSession(c, 'SEMPRO');
       if (
         c.currentStage === 'INITIATION' &&
         c.jalur === 'MBKM Riset' &&
@@ -191,6 +192,23 @@ export function getNotificationsForUser(cases = [], user) {
           message: `${name} (${nim}) mengajukan konversi MBKM Riset.`,
           route: '/prodi/ekuivalensi',
           badge: 'MBKM',
+        });
+      }
+
+      if (
+        c.currentStage === 'SEMPRO' &&
+        sempro?.status === 'PENDING_ACC' &&
+        sempro?.accProdi !== true
+      ) {
+        items.push({
+          id: `sempro-acc-prodi-${c.id}-${sempro.id}`,
+          caseId: c.id,
+          studentName: name,
+          studentNim: nim,
+          title: 'Pengajuan Sempro Menunggu ACC Koorprodi',
+          message: `${name} (${nim}) mengajukan Seminar Proposal — menunggu ACC Koorprodi.`,
+          route: '/prodi/penjadwalan',
+          badge: 'ACC Sempro',
         });
       }
 
@@ -213,6 +231,23 @@ export function getNotificationsForUser(cases = [], user) {
     for (const c of cases) {
       const name = c.mahasiswa?.name || 'Mahasiswa';
       const nim = c.mahasiswa?.nim || '-';
+
+      if (
+        c.currentStage === 'SEMPRO' &&
+        sempro?.status === 'PENDING_ACC' &&
+        sempro?.accProdi !== true
+      ) {
+        items.push({
+          id: `sempro-acc-prodi-${c.id}-${sempro.id}`,
+          caseId: c.id,
+          studentName: name,
+          studentNim: nim,
+          title: 'Pengajuan Sempro Menunggu ACC Koorprodi',
+          message: `${name} (${nim}) mengajukan Seminar Proposal — menunggu ACC Koorprodi.`,
+          route: '/prodi/penjadwalan',
+          badge: 'ACC Sempro',
+        });
+      }
 
       for (const s of c.ujianSessions || []) {
         const panelRole = getExaminerPanelRole(s, userId);

@@ -74,7 +74,7 @@ function SessionStatusCard({ session, title }) {
       </div>
 
       {session.jenis === 'SEMPRO' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
           <div className="p-2.5 rounded-sm bg-surface border border-hairline flex items-center justify-between gap-2">
             <span className="text-muted">ACC Dospem 1</span>
             <StatusBadge {...accLabel(session.accDp1)} />
@@ -83,6 +83,10 @@ function SessionStatusCard({ session, title }) {
             <span className="text-muted">ACC Dospem 2</span>
             <StatusBadge {...accLabel(session.accDp2)} />
           </div>
+          <div className="p-2.5 rounded-sm bg-surface border border-hairline flex items-center justify-between gap-2">
+            <span className="text-muted">ACC Koorprodi</span>
+            <StatusBadge {...accLabel(session.accProdi)} />
+          </div>
         </div>
       )}
 
@@ -90,7 +94,7 @@ function SessionStatusCard({ session, title }) {
         <div className="flex items-center gap-2 p-3 rounded-sm bg-semantic-warning-bg text-xs text-semantic-warning">
           <Clock className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           <span>
-            Pengajuan telah dikirim ke dosen pembimbing. Penjadwalan ruang dilakukan Prodi setelah kedua pembimbing memberikan ACC.
+            Pengajuan telah dikirim. Penjadwalan ruang dilakukan Prodi setelah Dospem 1, Dospem 2, dan Koordinator Prodi memberikan ACC.
           </span>
         </div>
       )}

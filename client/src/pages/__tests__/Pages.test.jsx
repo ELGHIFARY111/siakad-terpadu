@@ -374,17 +374,31 @@ describe('SISRI To-Be Pages & Routing', () => {
       mahasiswa: { id: 2, name: 'RB. Ainul Yakin', nim: '240411100129' },
       jalur: 'Skripsi Reguler',
       currentStage: 'SEMPRO',
+      stageNumber: 5,
       stageStatus: 'WAITING_GATEWAY',
       dosenWali: { id: 4, name: 'Dr. Rika Yunitarini, S.T., MT' },
       posisiDosenWali: 'DP1',
       dospemLain: { id: 5, name: 'Dr. Ir. Budi Santoso, M.Kom' },
       ujianSessions: [
-        { id: 10, jenis: 'SEMPRO', attemptNo: 1, status: 'PENDING_ACC', accDp1: null, accDp2: null, naskahName: 'prop.pdf' },
+        {
+          id: 10,
+          jenis: 'SEMPRO',
+          attemptNo: 1,
+          status: 'PENDING_ACC',
+          accDp1: null,
+          accDp2: null,
+          accProdi: null,
+          naskahName: 'prop.pdf',
+        },
       ],
       bimbinganLogs: [],
       auditLogs: [],
       finalGrading: {},
     };
+
+    const prodiUser = { id: 7, role: 'prodi', name: 'Koordinator Skripsi Prodi IF' };
+    const prodiNotifs = getNotificationsForUser([semproPendingCase], prodiUser);
+    expect(prodiNotifs.some((n) => n.badge === 'ACC Sempro' && n.route === '/prodi/penjadwalan')).toBe(true);
 
     const dosenAuth = buildAuthValue({
       user: { id: 4, role: 'dosen_wali', name: 'Dr. Rika Yunitarini, S.T., MT' },
@@ -401,13 +415,56 @@ describe('SISRI To-Be Pages & Routing', () => {
       </MemoryRouter>
     );
 
+    expect(screen.getByText('ACC Koorprodi')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'ACC Sempro' }));
     await waitFor(() => expect(accMock).toHaveBeenCalledWith(2, { role: 'dp1', approved: true }));
     unmount();
 
     const prodiAuth = buildAuthValue({
-      user: { id: 7, role: 'prodi', name: 'Koordinator Skripsi Prodi IF' },
-      cases: [],
+      user: prodiUser,
+      cases: [semproPendingCase],
+      activeCaseId: 2,
+      activeCase: semproPendingCase,
+    });
+
+    vi.spyOn(externalApi, 'getSchedules').mockResolvedValue({
+      examiners: [
+        { id: 8, name: 'Prof. Dr. Arif Muntasa, S.Si., M.T.', nip: '197501102002121001' },
+        { id: 10, name: 'Dr. Arik Kurniawati, S.Kom., M.T.', nip: '197901152005012001' },
+      ],
+      rooms: ['Ruang Seminar IF-204', 'Ruang Sidang R.302 FT UTM'],
+      slots: ['09:00 WIB', '11:00 WIB'],
+      schedules: [
+        {
+          id: 10,
+          caseId: 2,
+          mahasiswaName: 'RB. Ainul Yakin',
+          mahasiswaNim: '240411100129',
+          judul: 'Deteksi Anomali',
+          jenis: 'SEMPRO',
+          attemptNo: 1,
+          status: 'PENDING_ACC',
+          accDp1: true,
+          accDp2: true,
+          accProdi: null,
+          naskahName: 'prop.pdf',
+          dosenWaliName: 'Dr. Rika Yunitarini, S.T., MT',
+          dospemLainName: 'Dr. Ir. Budi Santoso, M.Kom',
+        },
+        {
+          id: 20,
+          caseId: 4,
+          mahasiswaName: 'Salsa Nabila Putri',
+          mahasiswaNim: '240411100142',
+          jenis: 'SEMPRO',
+          attemptNo: 1,
+          status: 'READY_TO_SCHEDULE',
+          dp1Id: 4,
+          dp2Id: 6,
+          dosenWaliName: 'Dr. Rika Yunitarini, S.T., MT',
+          dospemLainName: 'Siti Aminah, S.Kom., M.T.',
+        },
+      ],
     });
 
     render(
@@ -418,8 +475,84 @@ describe('SISRI To-Be Pages & Routing', () => {
       </MemoryRouter>
     );
 
-    const scheduleBtn = await screen.findByRole('button', { name: /Jadwalkan Ruang & Penguji \(1 Pendaftar\)/i });
+    const prodiAccBtn = await screen.findByRole('button', { name: /ACC Sempro \(Koorprodi\)/i });
+    fireEvent.click(prodiAccBtn);
+    await waitFor(() => expect(accMock).toHaveBeenCalledWith(2, { role: 'prodi', approved: true }));
+
+    // Clicking schedule without filling manual inputs does not auto-generate
+    const scheduleBtn = await screen.findByRole('button', { name: /Jadwalkan Ruang & Penguji/i });
     fireEvent.click(scheduleBtn);
-    await waitFor(() => expect(batchMock).toHaveBeenCalledWith({ jenis: 'ALL' }));
+    expect(batchMock).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/Tanggal Ujian Salsa Nabila Putri/i), {
+      target: { value: '2026-12-21' },
+    });
+    fireEvent.change(screen.getByLabelText(/Jam Ujian Salsa Nabila Putri/i), {
+      target: { value: '09:00 WIB' },
+    });
+    fireEvent.change(screen.getByLabelText(/Ruangan Ujian Salsa Nabila Putri/i), {
+      target: { value: 'Ruang Seminar IF-204' },
+    });
+    fireEvent.change(screen.getByLabelText(/Penguji Utama Salsa Nabila Putri/i), {
+      target: { value: '8' },
+    });
+    fireEvent.change(screen.getByLabelText(/Penguji Anggota Salsa Nabila Putri/i), {
+      target: { value: '10' },
+    });
+
+    fireEvent.click(scheduleBtn);
+    await waitFor(() =>
+      expect(batchMock).toHaveBeenCalledWith({
+        assignments: [
+          {
+            sessionId: 20,
+            tanggal: '2026-12-21',
+            jamSlot: '09:00 WIB',
+            ruang: 'Ruang Seminar IF-204',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      })
+    );
+
+    // Supports custom typed hour & custom room when "__custom__" is chosen
+    fireEvent.change(screen.getByLabelText(/Tanggal Ujian Salsa Nabila Putri/i), {
+      target: { value: '2026-12-22' },
+    });
+    fireEvent.change(screen.getByLabelText(/Jam Ujian Salsa Nabila Putri/i), {
+      target: { value: '__custom__' },
+    });
+    fireEvent.change(screen.getByLabelText(/Jam Manual Salsa Nabila Putri/i), {
+      target: { value: '14:15 WIB' },
+    });
+    fireEvent.change(screen.getByLabelText(/Ruangan Ujian Salsa Nabila Putri/i), {
+      target: { value: '__custom__' },
+    });
+    fireEvent.change(screen.getByLabelText(/Ruang Manual Salsa Nabila Putri/i), {
+      target: { value: 'Lab AI FT-UTM' },
+    });
+    fireEvent.change(screen.getByLabelText(/Penguji Utama Salsa Nabila Putri/i), {
+      target: { value: '8' },
+    });
+    fireEvent.change(screen.getByLabelText(/Penguji Anggota Salsa Nabila Putri/i), {
+      target: { value: '10' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Simpan Jadwal Ini/i }));
+    await waitFor(() =>
+      expect(batchMock).toHaveBeenCalledWith({
+        assignments: [
+          {
+            sessionId: 20,
+            tanggal: '2026-12-22',
+            jamSlot: '14:15 WIB',
+            ruang: 'Lab AI FT-UTM',
+            pengujiUtamaId: 8,
+            pengujiAnggotaId: 10,
+          },
+        ],
+      })
+    );
   });
 });

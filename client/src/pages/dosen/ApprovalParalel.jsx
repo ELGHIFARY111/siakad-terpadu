@@ -212,7 +212,7 @@ export function ApprovalParalel() {
                           />
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
                           <div className="p-3 rounded-md bg-canvas flex items-center justify-between gap-2">
                             <span className="flex items-center gap-1.5 text-ink min-w-0">
                               <FileText className="w-4 h-4 text-utm shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -241,6 +241,11 @@ export function ApprovalParalel() {
                             <span className="text-muted">ACC Dospem 2</span>
                             <StatusBadge {...getApprovalMeta(sempro.accDp2)} />
                           </div>
+
+                          <div className="p-3 rounded-md bg-canvas flex items-center justify-between gap-2">
+                            <span className="text-muted">ACC Koorprodi</span>
+                            <StatusBadge {...getApprovalMeta(sempro.accProdi)} />
+                          </div>
                         </div>
 
                         {!slot.matchesUser && isPending ? (
@@ -256,7 +261,7 @@ export function ApprovalParalel() {
                         ) : isPending && myAcc === true ? (
                           <div className="flex items-center gap-2 p-3 rounded-md bg-semantic-success-bg border border-emerald-200 text-xs text-semantic-success">
                             <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                            <span>Anda sudah memberikan ACC. Menunggu ACC pembimbing lainnya.</span>
+                            <span>Anda sudah memberikan ACC. Menunggu ACC pembimbing / Koorprodi lainnya.</span>
                           </div>
                         ) : isPending ? (
                           <div
