@@ -22,10 +22,12 @@ import {
   addBimbinganLog,
   validateBimbinganParallel,
   registerSempro,
+  accSempro,
   submitSemproResult,
   uploadSemproRevisi,
   validateSemproRevisi,
   registerSidang,
+  scheduleBatchExams,
   submitSidangResult,
   uploadSidangRevisi,
   validateSidangRevisi,
@@ -42,9 +44,9 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
   });
 
   describe('Seed Data & Canonical SkripsiCaseDTO', () => {
-    it('seeds all 11 actors with valid demo password and expected quotas', async () => {
+    it('seeds all 12 actors with valid demo password and expected quotas', async () => {
       const users = db.prepare('SELECT * FROM users ORDER BY id ASC').all();
-      assert.equal(users.length, 11);
+      assert.equal(users.length, 12);
 
       for (const u of users) {
         assert.equal(await verifyPassword('sisri2026', u.password_hash), true);
@@ -62,11 +64,11 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(siti.kuota_maks, 10);
     });
 
-    it('seeds 3 deterministic student cases at Stages 1, 5, and 7 and is idempotent', () => {
+    it('seeds 4 deterministic student cases covering Initiation, Sempro PENDING_ACC, Ready Batch, and Sidang SCHEDULED and is idempotent', () => {
       seedDatabase(db); // Second invocation resets cleanly without duplicates
 
       const cases = listEnrichedCases(db);
-      assert.equal(cases.length, 3);
+      assert.equal(cases.length, 4);
 
       const c1 = cases.find((c) => c.mahasiswa.nim === '240411100108');
       assert.equal(c1.mahasiswa.name, 'Mohammad Elghifary');
@@ -78,20 +80,27 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(c2.mahasiswa.name, 'RB. Ainul Yakin');
       assert.equal(c2.jalur, 'Skripsi Reguler');
       assert.equal(c2.currentStage, 'SEMPRO');
-      assert.equal(c2.stageNumber, 5);
       assert.equal(c2.ujianSessions.length, 1);
       assert.equal(c2.ujianSessions[0].jenis, 'SEMPRO');
-      assert.equal(c2.ujianSessions[0].status, 'SCHEDULED');
+      assert.equal(c2.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(c2.ujianSessions[0].tanggal, null);
+      assert.equal(c2.ujianSessions[0].ruang, null);
 
       const c3 = cases.find((c) => c.mahasiswa.nim === '240411100159');
       assert.equal(c3.mahasiswa.name, 'Mutia Awalul Syifani');
       assert.equal(c3.jalur, 'Skripsi Reguler');
       assert.equal(c3.currentStage, 'SIDANG');
-      assert.equal(c3.stageNumber, 7);
       const scheduledSidang = c3.ujianSessions.find(
         (s) => s.jenis === 'SIDANG' && s.status === 'SCHEDULED'
       );
       assert.ok(scheduledSidang);
+
+      const c4 = cases.find((c) => c.mahasiswa.nim === '240411100142');
+      assert.equal(c4.mahasiswa.name, 'Salsa Nabila Putri');
+      assert.equal(c4.currentStage, 'SEMPRO');
+      assert.equal(c4.ujianSessions[0].status, 'READY_TO_SCHEDULE');
+      assert.equal(c4.ujianSessions[0].accDp1, true);
+      assert.equal(c4.ujianSessions[0].accDp2, true);
     });
 
     it('returns full SkripsiCaseDTO shape and filters by mahasiswaId', () => {
@@ -119,8 +128,12 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
     });
   });
 
-  describe('Stage 1 (INITIATION) — Reguler Direct vs MBKM Riset + Prodi 1-Click', () => {
-    it('advances Reguler directly to API_VALIDATION', () => {
+  describe('Stage 1 (INITIATION) — Direct to FORM_APPROVAL Without SKS/KRS/Perpus Checks', () => {
+    it('advances Reguler directly to FORM_APPROVAL even when SKS/KRS/Perpus are zero', () => {
+      db.prepare(
+        'UPDATE external_student_records SET sks_total = 0, krs_skripsi_aktif = 0, bebas_perpus = 0 WHERE mahasiswa_id = 1'
+      ).run();
+
       const updated = initiateStage1(db, 1, {
         jalur: 'Skripsi Reguler',
         posisiWali: 'Dospem 1',
@@ -129,12 +142,27 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       });
 
       assert.equal(updated.jalur, 'Skripsi Reguler');
-      assert.equal(updated.currentStage, 'API_VALIDATION');
-      assert.equal(updated.stageNumber, 2);
+      assert.equal(updated.currentStage, 'FORM_APPROVAL');
       assert.equal(updated.stageStatus, 'ACTIVE');
+      assert.equal(updated.apiValidation.validated, true);
     });
 
-    it('requires PDF upload for MBKM Riset, runs auto rubric, and waits for Prodi 1-click', () => {
+    it('supports unified initiation + title/abstract submission in 1 step', () => {
+      const submitted = initiateStage1(db, 1, {
+        jalur: 'Skripsi Reguler',
+        posisiWali: 'Dospem 1',
+        dospemLainId: 5,
+        topik: 'Sistem Akademik',
+        judul: 'Rancang Bangun Sistem Informasi Skripsi Terintegrasi Berbasis Web',
+        abstrak: 'Membantu pengajuan skripsi tanpa hambatan administratif.',
+      });
+
+      assert.equal(submitted.currentStage, 'FORM_APPROVAL');
+      assert.equal(submitted.stageStatus, 'WAITING_GATEWAY');
+      assert.equal(submitted.formApproval.submitted, true);
+    });
+
+    it('requires PDF upload for MBKM Riset and advances straight to FORM_APPROVAL after Prodi 1-click', () => {
       assert.throws(
         () =>
           initiateStage1(db, 1, {
@@ -163,35 +191,16 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
 
       const approved = approveMbkmProdi(db, 1, 'Koordinator Skripsi Prodi IF');
       assert.equal(approved.mbkm.prodiApproved, true);
-      assert.equal(approved.currentStage, 'API_VALIDATION');
+      assert.equal(approved.currentStage, 'FORM_APPROVAL');
       assert.equal(approved.stageStatus, 'ACTIVE');
     });
   });
 
-  describe('Stage 2 (API_VALIDATION) — Gateway Block & Retry Pass', () => {
-    it('blocks at GATEWAY_BLOCKED when SIAKAD/Perpus prerequisites fail and passes once resolved', () => {
-      initiateStage1(db, 1, {
-        jalur: 'Reguler',
-        posisiWali: 'Dospem 1',
-        dospemLainId: 5,
-        topik: 'Otomasi Layanan Akademik',
-      });
-
-      // Simulate failed prerequisites
+  describe('Legacy API Validation Endpoint — Auto-Pass Without SKS/KRS/Perpus Block', () => {
+    it('auto-passes without checking SKS, KRS, or Perpus even if zeroed out', () => {
+      db.prepare("UPDATE skripsi_cases SET current_stage = 'API_VALIDATION', stage_status = 'ACTIVE' WHERE id = 1").run();
       db.prepare(
-        'UPDATE external_student_records SET sks_total = 102, krs_skripsi_aktif = 0, bebas_perpus = 0 WHERE mahasiswa_id = 1'
-      ).run();
-
-      const blocked = validateApiStage2(db, 1);
-      assert.equal(blocked.passed, false);
-      assert.equal(blocked.missingPrerequisites.length, 3);
-      assert.equal(blocked.caseData.currentStage, 'API_VALIDATION');
-      assert.equal(blocked.caseData.stageStatus, 'GATEWAY_BLOCKED');
-      assert.ok(blocked.caseData.apiValidation.failReason.length > 0);
-
-      // Restore prerequisites via simulated API
-      db.prepare(
-        'UPDATE external_student_records SET sks_total = 132, krs_skripsi_aktif = 1, bebas_perpus = 1 WHERE mahasiswa_id = 1'
+        'UPDATE external_student_records SET sks_total = 0, krs_skripsi_aktif = 0, bebas_perpus = 0 WHERE mahasiswa_id = 1'
       ).run();
 
       const passed = validateApiStage2(db, 1);
@@ -211,7 +220,6 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         dospemLainId: 5,
         topik: 'Sistem Cerdas',
       });
-      validateApiStage2(db, 1);
     });
 
     it('rejects titles with >= 25% similarity against existing thesis titles', () => {
@@ -293,7 +301,6 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         dospemLainId: 5,
         topik: 'IoT Batik',
       });
-      validateApiStage2(db, 1);
       submitFormTerpadu(db, 1, {
         judul: 'Platform Monitoring Limbah Industri Batik Madura Menggunakan IoT LoRaWAN',
         abstrak: 'Abstrak IoT Batik.',
@@ -357,10 +364,73 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
     });
   });
 
-  describe('Auto-Scheduler & Stage 5 (SEMPRO) — Conflict Avoidance, Mengulang, Revisi AND3', () => {
+  describe('Sempro ACC Gate, Deferred Batch Scheduling & Stage 5 (SEMPRO)', () => {
+    it('requires advisor ACC on Sempro submission before entering Prodi batch scheduling queue', () => {
+      // Seeded Case 2 starts at SEMPRO with PENDING_ACC
+      const initial2 = getEnrichedCase(db, 2);
+      assert.equal(initial2.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(initial2.ujianSessions[0].tanggal, null);
+      assert.equal(initial2.ujianSessions[0].ruang, null);
+
+      // Cannot submit exam result before ACC & scheduling
+      assert.throws(
+        () => submitSemproResult(db, 2, { actorId: 4, keputusan: 'lulus', nilaiSempro: 85 }),
+        (err) => err instanceof WorkflowError && err.statusCode === 422
+      );
+
+      // Penguji cannot ACC Sempro
+      assert.throws(
+        () => accSempro(db, 2, { role: 'penguji_utama', actorId: 8, approved: true }),
+        (err) => err instanceof WorkflowError && err.statusCode === 403
+      );
+
+      // DP2 rejects -> REJECTED_ACC + REWORK_REQUIRED -> student resubmits -> PENDING_ACC
+      const rejected = accSempro(db, 2, {
+        role: 'dospem_lain',
+        actorId: 5,
+        approved: false,
+        catatan: 'Perbaiki Bab 3 metode terlebih dahulu',
+      });
+      assert.equal(rejected.stageStatus, 'REWORK_REQUIRED');
+      assert.equal(rejected.ujianSessions[0].status, 'REJECTED_ACC');
+      assert.match(rejected.ujianSessions[0].accCatatan, /Bab 3/);
+
+      const resubmitted = registerSempro(db, 2, {
+        fileName: 'proposal_ainul_revisi_acc.pdf',
+        filePath: 'uploads/proposal_ainul_revisi_acc.pdf',
+      });
+      assert.equal(resubmitted.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(resubmitted.ujianSessions[0].accDp1, null);
+      assert.equal(resubmitted.ujianSessions[0].accDp2, null);
+
+      // Both DP1 and DP2 ACC -> READY_TO_SCHEDULE (still no room/time until Prodi runs batch)
+      const acc1 = accSempro(db, 2, { role: 'dosen_wali', actorId: 4, approved: true });
+      assert.equal(acc1.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(acc1.ujianSessions[0].accDp1, true);
+
+      const acc2 = accSempro(db, 2, { role: 'dospem_lain', actorId: 5, approved: true });
+      assert.equal(acc2.ujianSessions[0].status, 'READY_TO_SCHEDULE');
+      assert.equal(acc2.ujianSessions[0].tanggal, null);
+
+      // Batch schedule all READY_TO_SCHEDULE sessions (Case 2 + seeded Case 4) without conflict
+      const batchResult = scheduleBatchExams(db, { jenis: 'ALL' });
+      assert.equal(batchResult.scheduledCount, 2);
+
+      const scheduledCase2 = getEnrichedCase(db, 2);
+      const scheduledCase4 = getEnrichedCase(db, 4);
+      const s2 = scheduledCase2.ujianSessions[0];
+      const s4 = scheduledCase4.ujianSessions[0];
+      assert.equal(s2.status, 'SCHEDULED');
+      assert.equal(s4.status, 'SCHEDULED');
+      assert.ok(CANDIDATE_ROOMS.includes(s2.ruang));
+      assert.ok(CANDIDATE_SLOTS.includes(s2.jamSlot));
+      assert.ok(s2.majelis.penguji_utama?.id && s2.majelis.penguji_anggota?.id);
+      if (s2.tanggal === s4.tanggal && s2.jamSlot === s4.jamSlot) {
+        assert.notEqual(s2.ruang, s4.ruang);
+      }
+    });
+
     it('avoids both room conflicts and lecturer conflicts against existing SCHEDULED sessions', () => {
-      // Seeded Case 2 occupies day+5 09:00 WIB (Ruang Sidang R.302 FT UTM, penguji=8, wali=4, dospem=5)
-      // Seeded Case 3 occupies day+5 11:00 WIB (Ruang Sidang R.303 FT UTM, penguji=8, wali=4, dospem=6)
       const scheduledSameLecturers = scheduleExam(db, {
         caseId: 1,
         jenis: 'SEMPRO',
@@ -384,7 +454,6 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         }
       }
 
-      // With a different lecturer trio, should avoid the occupied room at 09:00 WIB on same date
       const differentLecturers = scheduleExam(db, {
         caseId: 1,
         jenis: 'SEMPRO',
@@ -392,15 +461,19 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         dosenWaliId: 97,
         dospemLainId: 98,
       });
-      const case2Session = existing.find((e) => e.case_id === 2);
-      assert.equal(differentLecturers.tanggal, case2Session.tanggal);
-      assert.equal(differentLecturers.jamSlot, '13:30 WIB');
-      assert.equal(differentLecturers.ruang, case2Session.ruang);
+      const case3Session = existing.find((e) => e.case_id === 3);
+      assert.equal(differentLecturers.tanggal, case3Session.tanggal);
+      assert.equal(differentLecturers.jamSlot, '09:00 WIB');
+      assert.equal(differentLecturers.ruang, 'Ruang Sidang R.302 FT UTM');
     });
 
-    it('supports mengulang auto-reschedule and revisi AND3 validation on seeded Case 2', () => {
-      // Case 2 starts at SEMPRO with attempt 1 SCHEDULED
+    it('supports mengulang -> re-ACC -> batch reschedule and revisi AND3 validation on Case 2', () => {
+      accSempro(db, 2, { role: 'dosen_wali', actorId: 4, approved: true });
+      accSempro(db, 2, { role: 'dospem_lain', actorId: 5, approved: true });
+      scheduleBatchExams(db, { jenis: 'SEMPRO' });
+
       const mengulang = submitSemproResult(db, 2, {
+        actorId: 4,
         keputusan: 'mengulang',
         nilaiSempro: 52,
         catatanRevisi: 'Rumusan masalah belum sinkron dengan metode',
@@ -409,17 +482,22 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       assert.equal(mengulang.stageStatus, 'REWORK_REQUIRED');
       assert.equal(mengulang.ujianSessions[0].status, 'MENGULANG');
 
-      // Reschedule attempt 2 cleanly
-      const rescheduled = registerSempro(db, 2, {
+      // Re-apply attempt 2 -> ACC -> batch schedule
+      const attempt2 = registerSempro(db, 2, {
         fileName: 'proposal_ainul_attempt2.pdf',
         filePath: 'uploads/proposal_ainul_attempt2.pdf',
       });
-      assert.equal(rescheduled.ujianSessions.length, 2);
-      assert.equal(rescheduled.ujianSessions[1].attemptNo, 2);
-      assert.equal(rescheduled.ujianSessions[1].status, 'SCHEDULED');
+      assert.equal(attempt2.ujianSessions.length, 2);
+      assert.equal(attempt2.ujianSessions[1].attemptNo, 2);
+      assert.equal(attempt2.ujianSessions[1].status, 'PENDING_ACC');
+
+      accSempro(db, 2, { role: 'dosen_wali', actorId: 4, approved: true });
+      accSempro(db, 2, { role: 'dospem_lain', actorId: 5, approved: true });
+      scheduleBatchExams(db, { jenis: 'SEMPRO' });
 
       // Revisi path + AND3
       const revisi = submitSemproResult(db, 2, {
+        actorId: 4,
         keputusan: 'revisi',
         nilaiSempro: 81,
         catatanRevisi: 'Perbaiki tabel perbandingan metode',
@@ -446,8 +524,8 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
   });
 
   describe('Stage 7 (SIDANG) & Stage 8 (FINAL_GRADING -> COMPLETED)', () => {
-    it('blocks Sidang registration when plagiarism > 20% or Perpus not clear, and enforces PP7 + AND5 + AND6', () => {
-      // Case 3 starts at SIDANG with existing SCHEDULED session; test block on fresh case at SIDANG
+    it('registers Sidang without Perpus/Plagiasi block, schedules via batch, and enforces PP7 + AND5 + AND6', () => {
+      // Even with plagiasi > 20% and bebas_perpus = 0, Sidang registration proceeds cleanly into READY_TO_SCHEDULE
       db.prepare(
         "UPDATE skripsi_cases SET current_stage = 'SIDANG', stage_status = 'ACTIVE' WHERE id = 1"
       ).run();
@@ -455,29 +533,21 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         'UPDATE external_student_records SET plagiasi_pct = 24, bebas_perpus = 0 WHERE mahasiswa_id = 1'
       ).run();
 
-      assert.throws(
-        () =>
-          registerSidang(db, 1, {
-            fileName: 'skripsi_final_draft.pdf',
-            filePath: 'uploads/skripsi_final_draft.pdf',
-          }),
-        (err) => err instanceof WorkflowError && err.statusCode === 422
-      );
-      assert.equal(getEnrichedCase(db, 1).stageStatus, 'GATEWAY_BLOCKED');
-
-      // Fix external prerequisites & register Sidang
-      db.prepare(
-        'UPDATE external_student_records SET plagiasi_pct = 12, bebas_perpus = 1 WHERE mahasiswa_id = 1'
-      ).run();
       const registered = registerSidang(db, 1, {
         fileName: 'skripsi_final_draft.pdf',
         filePath: 'uploads/skripsi_final_draft.pdf',
       });
       assert.equal(registered.ujianSessions.length, 1);
       assert.equal(registered.ujianSessions[0].jenis, 'SIDANG');
-      assert.equal(registered.ujianSessions[0].status, 'SCHEDULED');
+      assert.equal(registered.ujianSessions[0].status, 'READY_TO_SCHEDULE');
+      assert.equal(registered.ujianSessions[0].tanggal, null);
 
-      // Now test PP7 mandatory 3 draft grades on seeded Case 3
+      scheduleBatchExams(db, { jenis: 'SIDANG' });
+      const scheduledCase1 = getEnrichedCase(db, 1);
+      assert.equal(scheduledCase1.ujianSessions[0].status, 'SCHEDULED');
+      assert.ok(scheduledCase1.ujianSessions[0].ruang);
+
+      // Now test PP7 mandatory 4 draft grades on seeded Case 3
       assert.throws(
         () =>
           submitSidangResult(db, 3, {
@@ -573,7 +643,7 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
 
   describe('Full Stage 1 -> Stage 8 End-to-End Flow, Rework Loops & DB Persistence', () => {
     it('completes a full MBKM Riset journey from Stage 1 through Stage 8 including BAB45 AND4 and Sidang mengulang', () => {
-      // Stage 1: MBKM + Prodi 1-click
+      // Stage 1: MBKM + Prodi 1-click -> skips API_VALIDATION straight to FORM_APPROVAL
       initiateStage1(db, 1, {
         jalur: 'MBKM Riset',
         posisiWali: 'Dospem 1',
@@ -582,10 +652,6 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         fileMeta: { fileName: 'mbkm_konversi.pdf', filePath: 'uploads/mbkm_konversi.pdf' },
       });
       approveMbkmProdi(db, 1, 'Koordinator Skripsi Prodi IF');
-
-      // Stage 2: API Validation
-      const apiRes = validateApiStage2(db, 1);
-      assert.equal(apiRes.passed, true);
 
       // Stage 3: Form Terpadu + AND1
       submitFormTerpadu(db, 1, {
@@ -606,12 +672,17 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       validateBimbinganParallel(db, 1, { tahap: 'BAB13', role: 'dosen_wali', approved: true });
       validateBimbinganParallel(db, 1, { tahap: 'BAB13', role: 'dospem_lain', approved: true });
 
-      // Stage 5: Sempro direct lulus
+      // Stage 5: Sempro submit -> ACC x2 -> Batch schedule -> direct lulus
       const semproReg = registerSempro(db, 1, {
         fileName: 'sempro_elghifary.pdf',
         filePath: 'uploads/sempro_elghifary.pdf',
       });
       assert.equal(semproReg.currentStage, 'SEMPRO');
+      assert.equal(semproReg.ujianSessions[0].status, 'PENDING_ACC');
+      accSempro(db, 1, { role: 'dosen_wali', actorId: 4, approved: true });
+      accSempro(db, 1, { role: 'dospem_lain', actorId: 5, approved: true });
+      scheduleBatchExams(db, { jenis: 'SEMPRO' });
+
       const afterSempro = submitSemproResult(db, 1, {
         keputusan: 'lulus',
         nilaiSempro: 88,
@@ -649,11 +720,12 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       });
       assert.equal(readySidang.currentStage, 'SIDANG');
 
-      // Stage 7: Sidang -> Mengulang -> Re-register -> Revisi reject loop -> AND5 -> Stage 8
+      // Stage 7: Sidang -> Mengulang -> Re-register -> Batch schedule -> Revisi -> AND5 -> Stage 8
       registerSidang(db, 1, {
         fileName: 'sidang_attempt1.pdf',
         filePath: 'uploads/sidang_attempt1.pdf',
       });
+      scheduleBatchExams(db, { jenis: 'SIDANG' });
       const sidangFail = submitSidangResult(db, 1, {
         keputusan: 'mengulang',
         draftNilaiWali: 55,
@@ -670,6 +742,8 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
       const sidangAttempt2 = sidangRetry.ujianSessions.filter((s) => s.jenis === 'SIDANG');
       assert.equal(sidangAttempt2.length, 2);
       assert.equal(sidangAttempt2[1].attemptNo, 2);
+      assert.equal(sidangAttempt2[1].status, 'READY_TO_SCHEDULE');
+      scheduleBatchExams(db, { jenis: 'SIDANG' });
 
       submitSidangResult(db, 1, {
         keputusan: 'revisi',
@@ -732,8 +806,9 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         dospemLainId: 98,
       }).tanggal;
 
-      // Case 2 already occupies R.302 at 09:00 WIB on targetDate. Fill remaining 3 rooms at 09:00 WIB.
-      for (const ruang of ['Ruang Sidang R.303 FT UTM', 'Ruang Sidang Utama FT-101 UTM', 'Ruang Seminar IF-204']) {
+      // Case 3 occupies 11:00 WIB with examiners 8 and 10, leaving only 1 examiner free at 11:00 WIB,
+      // and all 4 rooms at 09:00 WIB are filled below -> advances to 13:30 WIB.
+      for (const ruang of ['Ruang Sidang R.302 FT UTM', 'Ruang Sidang R.303 FT UTM', 'Ruang Sidang Utama FT-101 UTM', 'Ruang Seminar IF-204']) {
         db.prepare(
           `INSERT INTO ujian_sessions (case_id, jenis, attempt_no, status, tanggal, jam_slot, ruang, penguji_id)
            VALUES (1, 'SEMPRO', 1, 'SCHEDULED', ?, '09:00 WIB', ?, 8)`
@@ -770,7 +845,7 @@ describe('SISRI To-Be Backend Core (SQLite, Seed, Auto-Scheduler & BPMN Workflow
         const mode = fileDb.pragma('journal_mode', { simple: true });
         assert.equal(mode, 'wal');
         seedDatabase(fileDb);
-        assert.equal(listEnrichedCases(fileDb).length, 3);
+        assert.equal(listEnrichedCases(fileDb).length, 4);
       } finally {
         closeDb();
         if (prevEnv === undefined) {

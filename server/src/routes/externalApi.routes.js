@@ -204,6 +204,7 @@ export function createExternalRouter(db) {
                 c.jalur,
                 c.dosen_wali_id,
                 c.dospem_lain_id,
+                c.posisi_wali,
                 m.name AS mahasiswa_name,
                 m.nidn_or_nim AS mahasiswa_nim,
                 p.name AS penguji_name,
@@ -215,7 +216,7 @@ export function createExternalRouter(db) {
          LEFT JOIN users p ON p.id = u.penguji_id
          LEFT JOIN users w ON w.id = c.dosen_wali_id
          LEFT JOIN users d ON d.id = c.dospem_lain_id
-         ORDER BY u.tanggal ASC, u.jam_slot ASC, u.id ASC`
+         ORDER BY CASE WHEN u.tanggal = '' THEN 1 ELSE 0 END ASC, u.tanggal ASC, u.jam_slot ASC, u.id ASC`
       )
       .all();
 
@@ -226,20 +227,31 @@ export function createExternalRouter(db) {
       jenis: s.jenis,
       attemptNo: s.attempt_no,
       status: s.status,
-      tanggal: s.tanggal,
-      jamSlot: s.jam_slot,
-      ruang: s.ruang,
+      tanggal: s.tanggal || null,
+      jamSlot: s.jam_slot || null,
+      ruang: s.ruang || null,
       judul: s.judul ?? '',
       jalur: s.jalur,
       mahasiswaId: s.mahasiswa_id,
       mahasiswaName: s.mahasiswa_name,
       mahasiswaNim: s.mahasiswa_nim,
       pengujiId: s.penguji_id,
-      pengujiName: s.penguji_name ?? 'Dosen Penguji UTM',
+      pengujiName: s.penguji_name ?? null,
       dosenWaliId: s.dosen_wali_id,
       dosenWaliName: s.dosen_wali_name ?? null,
       dospemLainId: s.dospem_lain_id,
       dospemLainName: s.dospem_lain_name ?? null,
+      accDp1: s.acc_dp1 === null || s.acc_dp1 === undefined ? null : Boolean(s.acc_dp1),
+      accDp2: s.acc_dp2 === null || s.acc_dp2 === undefined ? null : Boolean(s.acc_dp2),
+      accWali: (() => {
+        const val = s.posisi_wali === 'Dospem 2' ? s.acc_dp2 : s.acc_dp1;
+        return val === null || val === undefined ? null : Boolean(val);
+      })(),
+      accDospem: (() => {
+        const val = s.posisi_wali === 'Dospem 2' ? s.acc_dp1 : s.acc_dp2;
+        return val === null || val === undefined ? null : Boolean(val);
+      })(),
+      accCatatan: s.acc_catatan ?? '',
       hasilKeputusan: s.hasil_keputusan ?? null,
       nilaiSempro: s.nilai_sempro ?? null,
       naskahName: s.naskah_name ?? null,

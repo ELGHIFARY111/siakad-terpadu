@@ -163,15 +163,18 @@ CREATE TABLE IF NOT EXISTS ujian_sessions (
   case_id INTEGER NOT NULL REFERENCES skripsi_cases(id) ON DELETE CASCADE,
   jenis TEXT NOT NULL CHECK (jenis IN ('SEMPRO', 'SIDANG')),
   attempt_no INTEGER NOT NULL DEFAULT 1,
-  status TEXT NOT NULL DEFAULT 'SCHEDULED' CHECK (
-    status IN ('SCHEDULED', 'LULUS', 'REVISI', 'MENGULANG', 'COMPLETED')
+  status TEXT NOT NULL DEFAULT 'PENDING_ACC' CHECK (
+    status IN ('PENDING_ACC', 'REJECTED_ACC', 'READY_TO_SCHEDULE', 'SCHEDULED', 'LULUS', 'REVISI', 'MENGULANG', 'COMPLETED')
   ),
-  tanggal TEXT NOT NULL,
-  jam_slot TEXT NOT NULL,
-  ruang TEXT NOT NULL,
+  tanggal TEXT DEFAULT '',
+  jam_slot TEXT DEFAULT '',
+  ruang TEXT DEFAULT '',
   penguji_id INTEGER REFERENCES users(id),
   naskah_path TEXT,
   naskah_name TEXT,
+  acc_dp1 INTEGER,
+  acc_dp2 INTEGER,
+  acc_catatan TEXT NOT NULL DEFAULT '',
   hasil_keputusan TEXT CHECK (hasil_keputusan IN ('lulus', 'revisi', 'mengulang')),
   nilai_sempro REAL,
   draft_nilai_wali REAL,
@@ -223,6 +226,7 @@ export function initDb(dbPath) {
     db.pragma('journal_mode = WAL');
   }
   db.exec(SCHEMA_SQL);
+  migrateUjianSessionsTable(db);
   db.transaction(() => {
     const columns = db.prepare('PRAGMA table_info(users)').all();
     if (!columns.some((column) => column.name === 'is_demo')) {
@@ -233,6 +237,112 @@ export function initDb(dbPath) {
 
   activeDb = db;
   return db;
+}
+
+function migrateUjianSessionsTable(db) {
+  const tableRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ujian_sessions'")
+    .get();
+  if (!tableRow?.sql) return;
+
+  if (!tableRow.sql.includes("'PENDING_ACC'")) {
+    const existingCols = db
+      .prepare('PRAGMA table_info(ujian_sessions)')
+      .all()
+      .map((c) => c.name);
+
+    const targetBaseCols = [
+      'id',
+      'case_id',
+      'jenis',
+      'attempt_no',
+      'status',
+      'tanggal',
+      'jam_slot',
+      'ruang',
+      'penguji_id',
+      'naskah_path',
+      'naskah_name',
+      'acc_dp1',
+      'acc_dp2',
+      'acc_catatan',
+      'hasil_keputusan',
+      'nilai_sempro',
+      'draft_nilai_wali',
+      'draft_nilai_dospem',
+      'draft_nilai_penguji',
+      'catatan_revisi',
+      'revisi_file_path',
+      'revisi_file_name',
+      'penguji_rev_ok',
+      'wali_rev_ok',
+      'dospem_rev_ok',
+      'revisi_catatan_tolak',
+      'created_at',
+    ];
+
+    const extraCols = existingCols.filter((c) => !targetBaseCols.includes(c));
+    const extraColDefs = extraCols.map((c) => {
+      if (c.endsWith('_id')) return `${c} INTEGER REFERENCES users(id)`;
+      if (c.endsWith('_ok')) return `${c} INTEGER NOT NULL DEFAULT 0`;
+      if (c.startsWith('nilai_')) return `${c} REAL`;
+      return `${c} TEXT NOT NULL DEFAULT ''`;
+    });
+
+    const copyCols = existingCols.filter((c) => targetBaseCols.includes(c) || extraCols.includes(c));
+    const colList = copyCols.join(', ');
+
+    db.pragma('foreign_keys = OFF');
+    try {
+      db.transaction(() => {
+        db.exec(`
+          CREATE TABLE ujian_sessions_migrated (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            case_id INTEGER NOT NULL REFERENCES skripsi_cases(id) ON DELETE CASCADE,
+            jenis TEXT NOT NULL CHECK (jenis IN ('SEMPRO', 'SIDANG')),
+            attempt_no INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'PENDING_ACC' CHECK (
+              status IN ('PENDING_ACC', 'REJECTED_ACC', 'READY_TO_SCHEDULE', 'SCHEDULED', 'LULUS', 'REVISI', 'MENGULANG', 'COMPLETED')
+            ),
+            tanggal TEXT DEFAULT '',
+            jam_slot TEXT DEFAULT '',
+            ruang TEXT DEFAULT '',
+            penguji_id INTEGER REFERENCES users(id),
+            naskah_path TEXT,
+            naskah_name TEXT,
+            acc_dp1 INTEGER,
+            acc_dp2 INTEGER,
+            acc_catatan TEXT NOT NULL DEFAULT '',
+            hasil_keputusan TEXT CHECK (hasil_keputusan IN ('lulus', 'revisi', 'mengulang')),
+            nilai_sempro REAL,
+            draft_nilai_wali REAL,
+            draft_nilai_dospem REAL,
+            draft_nilai_penguji REAL,
+            catatan_revisi TEXT NOT NULL DEFAULT '',
+            revisi_file_path TEXT,
+            revisi_file_name TEXT,
+            penguji_rev_ok INTEGER NOT NULL DEFAULT 0,
+            wali_rev_ok INTEGER NOT NULL DEFAULT 0,
+            dospem_rev_ok INTEGER NOT NULL DEFAULT 0,
+            revisi_catatan_tolak TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))${extraColDefs.length ? `, ${extraColDefs.join(', ')}` : ''}
+          );
+          INSERT INTO ujian_sessions_migrated (${colList}) SELECT ${colList} FROM ujian_sessions;
+          DROP TABLE ujian_sessions;
+          ALTER TABLE ujian_sessions_migrated RENAME TO ujian_sessions;
+          CREATE INDEX IF NOT EXISTS idx_ujian_case_status ON ujian_sessions(case_id, jenis, status);
+        `);
+      }).immediate();
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
+    return;
+  }
+
+  const cols = new Set(db.prepare('PRAGMA table_info(ujian_sessions)').all().map((c) => c.name));
+  if (!cols.has('acc_dp1')) db.exec('ALTER TABLE ujian_sessions ADD COLUMN acc_dp1 INTEGER');
+  if (!cols.has('acc_dp2')) db.exec('ALTER TABLE ujian_sessions ADD COLUMN acc_dp2 INTEGER');
+  if (!cols.has('acc_catatan')) db.exec("ALTER TABLE ujian_sessions ADD COLUMN acc_catatan TEXT NOT NULL DEFAULT ''");
 }
 
 /**

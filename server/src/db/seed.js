@@ -47,6 +47,18 @@ export function seedDatabase(db) {
 
     ensureExaminerPool(db);
 
+    db.prepare(`
+      INSERT INTO users (username, password_hash, name, role, is_demo, nidn_or_nim, prodi, kuota_maks, kuota_terpakai)
+      VALUES (?, ?, ?, 'mahasiswa', 1, ?, 'Teknik Informatika', 0, 0)
+      ON CONFLICT(username) DO UPDATE SET
+        password_hash = excluded.password_hash,
+        name = excluded.name,
+        is_demo = 1,
+        nidn_or_nim = excluded.nidn_or_nim
+    `).run('240411100142', passwordHash, 'Salsa Nabila Putri', '240411100142');
+    const student4Row = db.prepare("SELECT id FROM users WHERE username = '240411100142'").get();
+    const student4Id = student4Row.id;
+
     const insertExternal = db.prepare(`
       INSERT INTO external_student_records (
         mahasiswa_id, nim, nama, sks_total, krs_skripsi_aktif, bebas_perpus, plagiasi_pct, dosen_wali_id, updated_at
@@ -56,6 +68,7 @@ export function seedDatabase(db) {
     insertExternal.run(1, '240411100108', 'Mohammad Elghifary', 132, 1, 1, 11, 4, nowIso);
     insertExternal.run(2, '240411100129', 'RB. Ainul Yakin', 138, 1, 1, 14, 4, nowIso);
     insertExternal.run(3, '240411100159', 'Mutia Awalul Syifani', 140, 1, 1, 9, 4, nowIso);
+    insertExternal.run(student4Id, '240411100142', 'Salsa Nabila Putri', 134, 1, 1, 10, 4, nowIso);
 
     const insertCase = db.prepare(`
       INSERT INTO skripsi_cases (
@@ -85,10 +98,10 @@ export function seedDatabase(db) {
       nowIso, nowIso
     );
 
-    // Case 2: RB. Ainul Yakin (Stage 5 SEMPRO, Skripsi Reguler, Sempro Scheduled)
+    // Case 2: RB. Ainul Yakin (Stage SEMPRO, PENDING_ACC waiting advisor ACC)
     insertCase.run(
       2, 2, 'Skripsi Reguler', 'SEMPRO', 'WAITING_GATEWAY',
-      4, 'Dospem 1', 5, 8,
+      4, 'Dospem 1', 5, null,
       'Machine Learning & Deteksi Anomali Jaringan Kampus',
       'Deteksi Anomali Lalu Lintas Jaringan Akademik Menggunakan Isolation Forest dan Autoencoder',
       'Penelitian ini mengembangkan sistem deteksi anomali real-time pada jaringan kampus UTM menggunakan algoritma Isolation Forest yang dikombinasikan dengan Deep Autoencoder untuk menurunkan tingkat false positive.',
@@ -101,7 +114,7 @@ export function seedDatabase(db) {
       nowIso, nowIso
     );
 
-    // Case 3: Mutia Awalul Syifani (Stage 7 SIDANG, Skripsi Reguler, Sidang Scheduled)
+    // Case 3: Mutia Awalul Syifani (Stage SIDANG, Sidang Scheduled)
     insertCase.run(
       3, 3, 'Skripsi Reguler', 'SIDANG', 'WAITING_GATEWAY',
       4, 'Dospem 2', 6, 8,
@@ -116,6 +129,47 @@ export function seedDatabase(db) {
       'uploads/Draft_Bab45_Mutia_240411100159.pdf', 'Draft_Bab45_Mutia_240411100159.pdf', 1, 1, '',
       nowIso, nowIso
     );
+
+    // Case 4: Salsa Nabila Putri (Stage SEMPRO, READY_TO_SCHEDULE waiting Prodi batch scheduling)
+    const case4IdTaken = db.prepare('SELECT 1 FROM skripsi_cases WHERE id = 4').get();
+    let case4Id = 4;
+    if (case4IdTaken) {
+      const insertedCase4 = db.prepare(`
+        INSERT INTO skripsi_cases (
+          mahasiswa_id, jalur, current_stage, stage_status,
+          dosen_wali_id, posisi_wali, dospem_lain_id, penguji_id,
+          topik, judul, abstrak, similarity_pct, kuota_ok,
+          api_validated, form_submitted, wali_form_approved, dospem_form_approved,
+          bab13_draft_path, bab13_draft_name, bab13_wali_valid, bab13_dospem_valid,
+          created_at, updated_at
+        ) VALUES (?, 'Skripsi Reguler', 'SEMPRO', 'WAITING_GATEWAY', 4, 'Dospem 1', 6, NULL, ?, ?, ?, 8, 1, 1, 1, 1, 1, ?, ?, 1, 1, ?, ?)
+      `).run(
+        student4Id,
+        'Sistem Pendukung Keputusan Akademik',
+        'Rekomendasi Topik Skripsi Mahasiswa Menggunakan Content-Based Filtering',
+        'Penelitian ini merancang sistem rekomendasi topik skripsi berbasis kemiripan mata kuliah dan minat riset.',
+        'uploads/Draft_Bab13_Salsa_240411100142.pdf',
+        'Draft_Bab13_Salsa_240411100142.pdf',
+        nowIso,
+        nowIso
+      );
+      case4Id = insertedCase4.lastInsertRowid;
+    } else {
+      insertCase.run(
+        4, student4Id, 'Skripsi Reguler', 'SEMPRO', 'WAITING_GATEWAY',
+        4, 'Dospem 1', 6, null,
+        'Sistem Pendukung Keputusan Akademik',
+        'Rekomendasi Topik Skripsi Mahasiswa Menggunakan Content-Based Filtering',
+        'Penelitian ini merancang sistem rekomendasi topik skripsi berbasis kemiripan mata kuliah dan minat riset.',
+        8, 1,
+        null, null, 0, 0,
+        1, null,
+        1, 1, 1, '', nowIso,
+        'uploads/Draft_Bab13_Salsa_240411100142.pdf', 'Draft_Bab13_Salsa_240411100142.pdf', 1, 1, '',
+        null, null, 0, 0, '',
+        nowIso, nowIso
+      );
+    }
 
     const insertBimbingan = db.prepare(`
       INSERT INTO bimbingan_logs (
@@ -132,7 +186,7 @@ export function seedDatabase(db) {
     insertBimbingan.run(
       2, 'BAB13', '2026-11-27', '2026-11-29', 2, 1,
       'Finalisasi draf Bab 1-3 dan metrik evaluasi Isolation Forest',
-      'Siap Seminar Proposal',
+      'Siap diajukan untuk ACC Seminar Proposal',
       'RB. Ainul Yakin', nowIso
     );
 
@@ -148,31 +202,44 @@ export function seedDatabase(db) {
       'Hasil uji kuantitatif valid, siap daftar Sidang Skripsi',
       'Mutia Awalul Syifani', nowIso
     );
+    insertBimbingan.run(
+      case4Id, 'BAB13', '2026-11-26', '2026-11-27', 1, 1,
+      'Validasi skema dataset rekomendasi topik skripsi',
+      'Draf Bab 1-3 siap untuk Sempro',
+      'Salsa Nabila Putri', nowIso
+    );
 
     const insertUjian = db.prepare(`
       INSERT INTO ujian_sessions (
         case_id, jenis, attempt_no, status, tanggal, jam_slot, ruang, penguji_id,
-        naskah_path, naskah_name, hasil_keputusan, nilai_sempro, catatan_revisi, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        naskah_path, naskah_name, acc_dp1, acc_dp2, hasil_keputusan, nilai_sempro, catatan_revisi, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    // Case 2: Active scheduled SEMPRO
+    // Case 2: Sempro submitted and waiting advisor ACC (no room/date yet)
     insertUjian.run(
-      2, 'SEMPRO', 1, 'SCHEDULED', examDate, '09:00 WIB', 'Ruang Sidang R.302 FT UTM', 8,
+      2, 'SEMPRO', 1, 'PENDING_ACC', '', '', '', null,
       'uploads/Proposal_Sempro_Ainul_240411100129.pdf', 'Proposal_Sempro_Ainul_240411100129.pdf',
-      null, null, '', nowIso
+      null, null, null, null, '', nowIso
     );
 
     // Case 3: Past passed SEMPRO + active scheduled SIDANG
     insertUjian.run(
       3, 'SEMPRO', 1, 'LULUS', '2026-11-18', '09:00 WIB', 'Ruang Seminar IF-204', 8,
       'uploads/Proposal_Sempro_Mutia_240411100159.pdf', 'Proposal_Sempro_Mutia_240411100159.pdf',
-      'lulus', 88, '', nowIso
+      1, 1, 'lulus', 88, '', nowIso
     );
     insertUjian.run(
       3, 'SIDANG', 1, 'SCHEDULED', examDate, '11:00 WIB', 'Ruang Sidang R.303 FT UTM', 8,
       'uploads/Naskah_Sidang_Mutia_240411100159.pdf', 'Naskah_Sidang_Mutia_240411100159.pdf',
-      null, null, '', nowIso
+      1, 1, null, null, '', nowIso
+    );
+
+    // Case 4: Sempro ACC'd by both advisors, waiting Prodi batch room scheduling
+    insertUjian.run(
+      case4Id, 'SEMPRO', 1, 'READY_TO_SCHEDULE', '', '', '', null,
+      'uploads/Proposal_Sempro_Salsa_240411100142.pdf', 'Proposal_Sempro_Salsa_240411100142.pdf',
+      1, 1, null, null, '', nowIso
     );
 
     backfillExamPanels(db);
@@ -184,19 +251,24 @@ export function seedDatabase(db) {
     `);
 
     insertAudit.run(
-      1, 'sistem', 'Admin Sistem SISRI UTM', 'SYSTEM_INIT', 'Start Event (SIAKAD Auto-Fill)', 'Integrate',
-      'Data mahasiswa Mohammad Elghifary (240411100108) dan Dosen Wali tersinkronisasi dari SIAKAD.',
+      1, 'sistem', 'Admin Sistem SISRI UTM', 'SYSTEM_INIT', 'Inisiasi Mahasiswa', 'Simplify',
+      'Data mahasiswa Mohammad Elghifary (240411100108) siap untuk pengajuan skripsi.',
       JSON.stringify({ nim: '240411100108' }), nowIso
     );
     insertAudit.run(
-      2, 'sistem', 'Admin Sistem SISRI UTM', 'SEMPRO_AUTO_SCHEDULED', 'Service Task: Auto-Scheduling Sempro', 'Automate',
-      `Sempro dijadwalkan otomatis bebas bentrok pada ${examDate} 09:00 WIB di Ruang Sidang R.302 FT UTM.`,
-      JSON.stringify({ examDate, jamSlot: '09:00 WIB' }), nowIso
+      2, 'mahasiswa', 'RB. Ainul Yakin', 'SEMPRO_SUBMITTED', 'Pengajuan Sempro', 'Control',
+      'Proposal Sempro diajukan dan menunggu ACC Dosen Pembimbing sebelum penjadwalan ruang.',
+      JSON.stringify({ nim: '240411100129' }), nowIso
     );
     insertAudit.run(
-      3, 'sistem', 'Admin Sistem SISRI UTM', 'SIDANG_AUTO_SCHEDULED', 'Service Task: Auto-Scheduling Sidang', 'Automate',
-      `Sidang Skripsi dijadwalkan otomatis bebas bentrok pada ${examDate} 11:00 WIB di Ruang Sidang R.303 FT UTM.`,
+      3, 'sistem', 'Admin Sistem SISRI UTM', 'SIDANG_AUTO_SCHEDULED', 'Penjadwalan Sidang', 'Automate',
+      `Sidang Skripsi dijadwalkan pada ${examDate} 11:00 WIB di Ruang Sidang R.303 FT UTM.`,
       JSON.stringify({ examDate, jamSlot: '11:00 WIB' }), nowIso
+    );
+    insertAudit.run(
+      case4Id, 'dosen_wali', 'Dr. Rika Yunitarini, S.T., MT', 'SEMPRO_ACC_COMPLETE', 'ACC Sempro', 'Simplify',
+      'Pengajuan Sempro Salsa Nabila Putri disetujui pembimbing dan masuk antrean penjadwalan Prodi.',
+      JSON.stringify({ nim: '240411100142' }), nowIso
     );
   });
 

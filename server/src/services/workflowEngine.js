@@ -418,12 +418,17 @@ export function getEnrichedCase(db, caseId) {
       revisiDisetujui: Object.fromEntries(PANEL_ROLES.map((role) => [role, Boolean(u[`rev_${role}_ok`])])),
       draftNilai: Object.fromEntries(PANEL_ROLES.map((role) => [role, u[`nilai_${role}`]])),
       evaluasi: { penguji_utama: u.catatan_penguji_utama, penguji_anggota: u.catatan_penguji_anggota },
-      tanggal: u.tanggal,
-      jamSlot: u.jam_slot,
-      ruang: u.ruang,
-      pengujiName: u.penguji_name ?? 'Dosen Penguji UTM',
+      tanggal: u.tanggal || null,
+      jamSlot: u.jam_slot || null,
+      ruang: u.ruang || null,
+      pengujiName: u.penguji_name ?? null,
       naskahName: u.naskah_name ?? null,
       naskahUrl: toFileUrl(u.naskah_path),
+      accDp1: toTriBool(u.acc_dp1),
+      accDp2: toTriBool(u.acc_dp2),
+      accWali: toTriBool(c.posisi_dosen_wali === 'DP1' ? u.acc_dp1 : u.acc_dp2),
+      accDospem: toTriBool(c.posisi_dosen_wali === 'DP1' ? u.acc_dp2 : u.acc_dp1),
+      accCatatan: u.acc_catatan ?? '',
       hasilKeputusan: u.hasil_keputusan ?? null,
       nilaiSempro: u.nilai_sempro ?? null,
       draftNilaiWali: u.draft_nilai_wali ?? null,
@@ -494,7 +499,8 @@ export function listEnrichedCases(db, filters = {}) {
 }
 
 /**
- * Stage 1: Initiate thesis track (Reguler direct -> API_VALIDATION, or MBKM Riset -> Prodi review).
+ * Stage 1: Initiate thesis track directly without SKS/KRS/Perpus checks.
+ * Supports optional unified title/abstract submission in one step.
  */
 export function initiateStage1(db, caseId, payload) {
   const c = getCaseRowOrThrow(db, caseId);
@@ -504,6 +510,8 @@ export function initiateStage1(db, caseId, payload) {
     jalur,
     dospemLainId = payload?.dospem_lain_id ?? c.dospem_lain_id,
     topik,
+    judul,
+    abstrak,
   } = payload || {};
   const posisiWali = readAdvisorPosition(payload, c);
 
@@ -513,8 +521,10 @@ export function initiateStage1(db, caseId, payload) {
   if (!['Dospem 1', 'Dospem 2'].includes(posisiWali)) {
     throw new WorkflowError(422, "Posisi Dosen Wali harus 'Dospem 1' atau 'Dospem 2'");
   }
-  if (!topik || !String(topik).trim()) {
-    throw new WorkflowError(422, 'Topik skripsi wajib diisi');
+
+  const resolvedTopik = String(topik || judul || '').trim();
+  if (!resolvedTopik) {
+    throw new WorkflowError(422, 'Topik atau judul skripsi wajib diisi');
   }
 
   const resolvedDospemId = Number(dospemLainId);
@@ -527,6 +537,7 @@ export function initiateStage1(db, caseId, payload) {
 
   const studentName = getCaseParticipantName(db, c, 'mahasiswa');
   const timestamp = nowIso();
+  const hasUnifiedForm = Boolean(judul && String(judul).trim() && abstrak && String(abstrak).trim());
 
   if (jalur === 'MBKM Riset') {
     const file = extractFileMeta(payload, { required: true });
@@ -536,6 +547,8 @@ export function initiateStage1(db, caseId, payload) {
            posisi_wali = ?,
            dospem_lain_id = ?,
            topik = ?,
+           judul = COALESCE(NULLIF(?, ''), judul),
+           abstrak = COALESCE(NULLIF(?, ''), abstrak),
            mbkm_file_path = ?,
            mbkm_file_name = ?,
            mbkm_rubrik_ok = 1,
@@ -544,16 +557,26 @@ export function initiateStage1(db, caseId, payload) {
            stage_status = 'WAITING_GATEWAY',
            updated_at = ?
        WHERE id = ?`
-    ).run(posisiWali, resolvedDospemId, String(topik).trim(), file.filePath, file.fileName, timestamp, caseId);
+    ).run(
+      posisiWali,
+      resolvedDospemId,
+      resolvedTopik,
+      hasUnifiedForm ? String(judul).trim() : '',
+      hasUnifiedForm ? String(abstrak).trim() : '',
+      file.filePath,
+      file.fileName,
+      timestamp,
+      caseId
+    );
 
     appendAuditLog(db, {
       caseId,
       actorRole: 'mahasiswa',
       actorName: studentName,
       actionType: 'MBKM_INITIATE',
-      bpmnElement: 'Gateway XOR (Jalur MBKM Riset) & Auto-Rubrik',
+      bpmnElement: 'Pengajuan Jalur MBKM Riset',
       bpiPrinciple: 'Standardize',
-      message: `Laporan konversi MBKM (${file.fileName}) lolos pengecekan rubrik otomatis; menunggu pengesahan 1-Klik Prodi.`,
+      message: `Laporan konversi MBKM (${file.fileName}) diajukan; menunggu pengesahan 1-Klik Prodi.`,
       metadata: { jalur, fileName: file.fileName },
     });
 
@@ -570,28 +593,39 @@ export function initiateStage1(db, caseId, payload) {
          mbkm_file_name = NULL,
          mbkm_rubrik_ok = 0,
          mbkm_prodi_approved = 0,
-         current_stage = 'API_VALIDATION',
+         api_validated = 1,
+         api_fail_reason = NULL,
+         current_stage = 'FORM_APPROVAL',
          stage_status = 'ACTIVE',
          updated_at = ?
      WHERE id = ?`
-  ).run(jalur, posisiWali, resolvedDospemId, String(topik).trim(), timestamp, caseId);
+  ).run(jalur, posisiWali, resolvedDospemId, resolvedTopik, timestamp, caseId);
 
   appendAuditLog(db, {
     caseId,
     actorRole: 'mahasiswa',
     actorName: studentName,
     actionType: 'REGULER_INITIATE',
-    bpmnElement: 'Gateway XOR (Jalur Reguler)',
+    bpmnElement: 'Pengajuan Jalur Reguler',
     bpiPrinciple: 'Eliminate',
-    message: `Inisiasi jalur ${jalur} berhasil dengan ${dospemRow.name}; langsung masuk Validasi Prasyarat Akademik.`,
+    message: `Inisiasi jalur ${jalur} berhasil bersama ${dospemRow.name}; langsung masuk tahap Persetujuan Judul.`,
     metadata: { jalur, dospemLainId: resolvedDospemId },
   });
+
+  if (hasUnifiedForm) {
+    return submitFormTerpadu(db, caseId, {
+      judul,
+      abstrak,
+      posisi_dosen_wali: posisiWali === 'Dospem 2' ? 'DP2' : 'DP1',
+      dospemLainId: resolvedDospemId,
+    });
+  }
 
   return getEnrichedCase(db, caseId);
 }
 
 /**
- * Stage 1 (MBKM branch): Prodi 1-click equivalence approval -> API_VALIDATION.
+ * Stage 1 (MBKM branch): Prodi 1-click equivalence approval -> FORM_APPROVAL directly.
  */
 export function approveMbkmProdi(db, caseId, actorNameOrPayload) {
   const c = getCaseRowOrThrow(db, caseId);
@@ -611,7 +645,9 @@ export function approveMbkmProdi(db, caseId, actorNameOrPayload) {
   db.prepare(
     `UPDATE skripsi_cases
      SET mbkm_prodi_approved = 1,
-         current_stage = 'API_VALIDATION',
+         api_validated = 1,
+         api_fail_reason = NULL,
+         current_stage = 'FORM_APPROVAL',
          stage_status = 'ACTIVE',
          updated_at = ?
      WHERE id = ?`
@@ -622,71 +658,31 @@ export function approveMbkmProdi(db, caseId, actorNameOrPayload) {
     actorRole: 'prodi',
     actorName,
     actionType: 'MBKM_PRODI_APPROVE',
-    bpmnElement: 'Task: Sahkan Ekuivalensi MBKM (1-Klik)',
+    bpmnElement: 'Pengesahan Ekuivalensi MBKM (1-Klik)',
     bpiPrinciple: 'Simplify',
-    message: 'Koordinator Prodi mengesahkan ekuivalensi MBKM Riset dalam 1 klik; lanjut ke Validasi API SIAKAD & Perpustakaan.',
+    message: 'Koordinator Prodi mengesahkan ekuivalensi MBKM Riset; langsung masuk Persetujuan Judul.',
   });
+
+  if (c.judul && c.judul.trim() && c.abstrak && c.abstrak.trim() && c.dospem_lain_id) {
+    return submitFormTerpadu(db, caseId, {
+      judul: c.judul,
+      abstrak: c.abstrak,
+      posisiWali: c.posisi_wali,
+      dospemLainId: c.dospem_lain_id,
+    });
+  }
 
   return getEnrichedCase(db, caseId);
 }
 
 /**
- * Stage 2: Service Task checking live SIAKAD & Perpustakaan prerequisites.
- * Returns { passed, missingPrerequisites, caseData }.
+ * Legacy Stage 2 hook kept as automatic pass-through (no SKS/KRS/Perpus checks).
  */
 export function validateApiStage2(db, caseId) {
   const c = getCaseRowOrThrow(db, caseId);
-  assertCaseStage(c, 'API_VALIDATION', ['ACTIVE', 'GATEWAY_BLOCKED']);
-
-  const ext = db
-    .prepare('SELECT * FROM external_student_records WHERE mahasiswa_id = ?')
-    .get(c.mahasiswa_id);
-
-  if (!ext) {
-    throw new WorkflowError(404, 'Rekam data SIAKAD/Perpustakaan mahasiswa tidak ditemukan');
-  }
-
-  const missingPrerequisites = [];
-  if (Number(ext.sks_total) < 110) {
-    missingPrerequisites.push(`Total SKS minimal 110 (saat ini ${ext.sks_total} SKS)`);
-  }
-  if (!ext.krs_skripsi_aktif) {
-    missingPrerequisites.push('Status KRS Skripsi di SIAKAD belum Aktif');
-  }
-  if (!ext.bebas_perpus) {
-    missingPrerequisites.push('Status Perpustakaan UTM belum Bebas Tanggungan');
-  }
+  assertCaseStage(c, 'API_VALIDATION', ['ACTIVE', 'GATEWAY_BLOCKED', 'WAITING_GATEWAY']);
 
   const systemName = getActorDisplayName(db, 'sistem', 'Admin Sistem SISRI UTM');
-
-  if (missingPrerequisites.length > 0) {
-    const failReason = missingPrerequisites.join('; ');
-    db.prepare(
-      `UPDATE skripsi_cases
-       SET api_validated = 0,
-           api_fail_reason = ?,
-           stage_status = 'GATEWAY_BLOCKED',
-           updated_at = ?
-       WHERE id = ?`
-    ).run(failReason, nowIso(), caseId);
-
-    appendAuditLog(db, {
-      caseId,
-      actorRole: 'sistem',
-      actorName: systemName,
-      actionType: 'API_VALIDATION_BLOCKED',
-      bpmnElement: 'Service Task + Gateway XOR (Prasyarat Akademik)',
-      bpiPrinciple: 'Integrate',
-      message: `Validasi otomatis gagal: ${failReason}.`,
-      metadata: { missingPrerequisites },
-    });
-
-    return {
-      passed: false,
-      missingPrerequisites,
-      caseData: getEnrichedCase(db, caseId),
-    };
-  }
 
   db.prepare(
     `UPDATE skripsi_cases
@@ -703,10 +699,9 @@ export function validateApiStage2(db, caseId) {
     actorRole: 'sistem',
     actorName: systemName,
     actionType: 'API_VALIDATION_PASSED',
-    bpmnElement: 'Service Task (SIAKAD & Perpustakaan)',
-    bpiPrinciple: 'Automate',
-    message: `Validasi API lulus otomatis (SKS: ${ext.sks_total}, KRS Aktif, Bebas Perpustakaan).`,
-    metadata: { sksTotal: ext.sks_total },
+    bpmnElement: 'Penerusan Otomatis Tanpa Validasi SKS',
+    bpiPrinciple: 'Eliminate',
+    message: 'Kasus diteruskan langsung ke tahap Persetujuan Judul tanpa hambatan validasi SKS/KRS/Perpus.',
   });
 
   return {
@@ -771,7 +766,7 @@ export function submitFormTerpadu(db, caseId, payload) {
   }
 
   const similarityPct = computeTitleSimilarity(db, caseId, trimmedJudul);
-  if (similarityPct >= 25) {
+  if (similarityPct >= 75) {
     db.prepare(
       'UPDATE skripsi_cases SET similarity_pct = ?, kuota_ok = 1, updated_at = ? WHERE id = ?'
     ).run(similarityPct, nowIso(), caseId);
@@ -780,14 +775,14 @@ export function submitFormTerpadu(db, caseId, payload) {
       actorRole: 'sistem',
       actorName: 'Admin Sistem SISRI UTM',
       actionType: 'FORM_SIMILARITY_BLOCKED',
-      bpmnElement: 'Service Task (Cek Kemiripan Judul < 25%)',
+      bpmnElement: 'Cek Kemiripan Judul (< 75%)',
       bpiPrinciple: 'Control',
-      message: `Judul ditolak otomatis karena kemiripan mencapai ${similarityPct}% (batas maksimal < 25%).`,
+      message: `Judul ditolak karena sangat mirip dengan arsip (${similarityPct}%, batas < 75%).`,
       metadata: { similarityPct },
     });
     throw new WorkflowError(
       422,
-      `Kemiripan judul terdeteksi ${similarityPct}% (melebihi batas < 25%). Harap ubah usulan judul.`,
+      `Kemiripan judul terdeteksi ${similarityPct}% (terlalu mirip dengan judul yang sudah ada). Harap ubah usulan judul.`,
       { similarityPct }
     );
   }
@@ -1146,17 +1141,17 @@ export function validateBimbinganParallel(db, caseId, payload) {
   return getEnrichedCase(db, caseId);
 }
 
-function registerExamSession(db, caseId, jenis, fileMeta) {
-  return db.transaction(() => insertScheduledExam(db, caseId, jenis, fileMeta)).immediate();
+function submitExamRegistration(db, caseId, jenis, fileMeta, { requireAcc = false } = {}) {
+  return db.transaction(() => insertExamApplication(db, caseId, jenis, fileMeta, { requireAcc })).immediate();
 }
 
-function insertScheduledExam(db, caseId, jenis, fileMeta) {
+function insertExamApplication(db, caseId, jenis, fileMeta, { requireAcc = false } = {}) {
   const c = getCaseRowOrThrow(db, caseId);
   assertCaseStage(c, jenis, ['ACTIVE', 'REWORK_REQUIRED', 'GATEWAY_BLOCKED']);
 
   const activeSession = db
     .prepare(
-      "SELECT id, status FROM ujian_sessions WHERE case_id = ? AND jenis = ? AND status IN ('SCHEDULED', 'REVISI', 'LULUS', 'COMPLETED')"
+      "SELECT id, status FROM ujian_sessions WHERE case_id = ? AND jenis = ? AND status IN ('PENDING_ACC', 'READY_TO_SCHEDULE', 'SCHEDULED', 'REVISI', 'LULUS', 'COMPLETED')"
     )
     .get(caseId, jenis);
   if (activeSession) {
@@ -1167,70 +1162,328 @@ function insertScheduledExam(db, caseId, jenis, fileMeta) {
   }
 
   const file = extractFileMeta(fileMeta, { required: true });
+  const studentName = getCaseParticipantName(db, c, 'mahasiswa');
+  const initialStatus = requireAcc ? 'PENDING_ACC' : 'READY_TO_SCHEDULE';
+  const accVal = requireAcc ? null : 1;
 
-  const scheduled = scheduleExam(db, {
-    caseId,
-    jenis,
-    pengujiId: c.penguji_id,
-    dosenWaliId: c.dosen_wali_id,
-    dospemLainId: c.dospem_lain_id,
-  });
-
-  const prevCountRow = db
-    .prepare('SELECT COUNT(*) AS total FROM ujian_sessions WHERE case_id = ? AND jenis = ?')
+  const rejectedSession = db
+    .prepare(
+      "SELECT * FROM ujian_sessions WHERE case_id = ? AND jenis = ? AND status = 'REJECTED_ACC' ORDER BY id DESC LIMIT 1"
+    )
     .get(caseId, jenis);
-  const attemptNo = (prevCountRow?.total ?? 0) + 1;
 
-  db.prepare(
-    `INSERT INTO ujian_sessions (
-      case_id, jenis, attempt_no, status, tanggal, jam_slot, ruang, penguji_id, naskah_path, naskah_name, created_at,
-      ketua_penguji_id, dp2_id, penguji_utama_id, penguji_anggota_id
-    ) VALUES (?, ?, ?, 'SCHEDULED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    caseId,
-    jenis,
-    attemptNo,
-    scheduled.tanggal,
-    scheduled.jamSlot,
-    scheduled.ruang,
-    scheduled.pengujiId,
-    file.filePath,
-    file.fileName,
-    nowIso(),
-    scheduled.ketua_penguji.id,
-    scheduled.dp2.id,
-    scheduled.penguji_utama.id,
-    scheduled.penguji_anggota.id
-  );
+  if (rejectedSession) {
+    db.prepare(
+      `UPDATE ujian_sessions
+       SET status = ?,
+           naskah_path = ?,
+           naskah_name = ?,
+           acc_dp1 = ?,
+           acc_dp2 = ?,
+           acc_catatan = '',
+           ketua_penguji_id = ?,
+           dp2_id = ?
+       WHERE id = ?`
+    ).run(
+      initialStatus,
+      file.filePath,
+      file.fileName,
+      accVal,
+      accVal,
+      c.dp1_id,
+      c.dp2_id,
+      rejectedSession.id
+    );
+  } else {
+    const prevCountRow = db
+      .prepare('SELECT COUNT(*) AS total FROM ujian_sessions WHERE case_id = ? AND jenis = ?')
+      .get(caseId, jenis);
+    const attemptNo = (prevCountRow?.total ?? 0) + 1;
+
+    db.prepare(
+      `INSERT INTO ujian_sessions (
+        case_id, jenis, attempt_no, status, tanggal, jam_slot, ruang, penguji_id,
+        naskah_path, naskah_name, acc_dp1, acc_dp2, acc_catatan, created_at,
+        ketua_penguji_id, dp2_id, penguji_utama_id, penguji_anggota_id
+      ) VALUES (?, ?, ?, ?, '', '', '', NULL, ?, ?, ?, ?, '', ?, ?, ?, NULL, NULL)`
+    ).run(
+      caseId,
+      jenis,
+      attemptNo,
+      initialStatus,
+      file.filePath,
+      file.fileName,
+      accVal,
+      accVal,
+      nowIso(),
+      c.dp1_id,
+      c.dp2_id
+    );
+  }
 
   db.prepare(
     `UPDATE skripsi_cases
-     SET penguji_id = ?,
-         penguji_anggota_id = ?,
-         stage_status = 'WAITING_GATEWAY',
+     SET stage_status = 'WAITING_GATEWAY',
          updated_at = ?
      WHERE id = ?`
-  ).run(scheduled.pengujiId, scheduled.penguji_anggota.id, nowIso(), caseId);
+  ).run(nowIso(), caseId);
 
   appendAuditLog(db, {
     caseId,
-    actorRole: 'sistem',
-    actorName: getActorDisplayName(db, 'sistem', 'Admin Sistem SISRI UTM'),
-    actionType: `${jenis}_AUTO_SCHEDULED`,
-    bpmnElement: `Service Task: Auto-Scheduling ${jenis}`,
-    bpiPrinciple: 'Automate',
-    message: `${jenis} (Percobaan #${attemptNo}) dijadwalkan otomatis bebas bentrok: ${scheduled.tanggal} ${scheduled.jamSlot} di ${scheduled.ruang} bersama ${scheduled.pengujiName}.`,
-    metadata: { attemptNo, ...scheduled },
+    actorRole: 'mahasiswa',
+    actorName: studentName,
+    actionType: `${jenis}_SUBMITTED`,
+    bpmnElement: requireAcc ? `Pengajuan ${jenis} (Menunggu ACC)` : `Pendaftaran ${jenis} (Antrean Jadwal)`,
+    bpiPrinciple: 'Control',
+    message: requireAcc
+      ? `${studentName} mengajukan ${jenis} (${file.fileName}); menunggu ACC pembimbing sebelum penjadwalan Prodi.`
+      : `${studentName} mendaftar ${jenis} (${file.fileName}); masuk antrean penjadwalan Prodi.`,
+    metadata: { jenis, fileName: file.fileName, status: initialStatus },
   });
 
   return getEnrichedCase(db, caseId);
 }
 
 /**
- * Stage 5: Register for Sempro & trigger conflict-free autoScheduler.
+ * Stage 5: Submit Sempro proposal -> enters PENDING_ACC (requires advisor ACC before scheduling).
  */
 export function registerSempro(db, caseId, fileMeta) {
-  return registerExamSession(db, caseId, 'SEMPRO', fileMeta);
+  return submitExamRegistration(db, caseId, 'SEMPRO', fileMeta, { requireAcc: true });
+}
+
+/**
+ * Stage 5 ACC Gate: Both advisors (DP1 & DP2) approve Sempro application -> READY_TO_SCHEDULE.
+ */
+export function accSempro(db, caseId, { role: suppliedRole, actorId, approved, catatan = '' } = {}) {
+  return db.transaction(() => {
+    const c = getCaseRowOrThrow(db, caseId);
+    assertCaseStage(c, 'SEMPRO', ['WAITING_GATEWAY', 'ACTIVE', 'REWORK_REQUIRED']);
+
+    const session = db
+      .prepare(
+        "SELECT * FROM ujian_sessions WHERE case_id = ? AND jenis = 'SEMPRO' AND status = 'PENDING_ACC' ORDER BY id DESC LIMIT 1"
+      )
+      .get(caseId);
+    if (!session) {
+      throw new WorkflowError(422, 'Tidak ditemukan pengajuan Sempro yang sedang menunggu ACC pembimbing');
+    }
+
+    const role = normalizePanelRole(c, suppliedRole);
+    if (!['dp1', 'dp2'].includes(role)) {
+      throw new WorkflowError(403, 'ACC Sempro hanya dapat dilakukan oleh Dosen Pembimbing (DP 1 / DP 2)');
+    }
+    requirePanelRole(session, role, actorId);
+
+    if (typeof approved !== 'boolean') {
+      throw new WorkflowError(422, 'Nilai approved harus berupa boolean');
+    }
+
+    const col = role === 'dp1' ? 'acc_dp1' : 'acc_dp2';
+    const actorName = examPanel(db, session)[role]?.name ?? role;
+
+    if (!approved) {
+      const note = String(catatan || 'Pengajuan Sempro perlu diperbaiki sebelum dijadwalkan').trim();
+      db.prepare(
+        `UPDATE ujian_sessions
+         SET ${col} = 0,
+             acc_catatan = ?,
+             status = 'REJECTED_ACC'
+         WHERE id = ?`
+      ).run(note, session.id);
+
+      db.prepare(
+        `UPDATE skripsi_cases
+         SET stage_status = 'REWORK_REQUIRED',
+             updated_at = ?
+         WHERE id = ?`
+      ).run(nowIso(), caseId);
+
+      appendAuditLog(db, {
+        caseId,
+        actorRole: role,
+        actorName,
+        actionType: 'SEMPRO_ACC_REJECTED',
+        bpmnElement: 'ACC Pengajuan Sempro',
+        bpiPrinciple: 'Control',
+        message: `${actorName} mengembalikan pengajuan Sempro: ${note}`,
+        metadata: { role, catatan: note },
+      });
+
+      return getEnrichedCase(db, caseId);
+    }
+
+    db.prepare(`UPDATE ujian_sessions SET ${col} = 1 WHERE id = ?`).run(session.id);
+    const refreshed = db.prepare('SELECT * FROM ujian_sessions WHERE id = ?').get(session.id);
+    const bothApproved = refreshed.acc_dp1 === 1 && refreshed.acc_dp2 === 1;
+
+    if (bothApproved) {
+      db.prepare(
+        `UPDATE ujian_sessions
+         SET status = 'READY_TO_SCHEDULE',
+             acc_catatan = ''
+         WHERE id = ?`
+      ).run(session.id);
+
+      db.prepare(
+        `UPDATE skripsi_cases
+         SET stage_status = 'WAITING_GATEWAY',
+             updated_at = ?
+         WHERE id = ?`
+      ).run(nowIso(), caseId);
+
+      appendAuditLog(db, {
+        caseId,
+        actorRole: role,
+        actorName,
+        actionType: 'SEMPRO_ACC_COMPLETE',
+        bpmnElement: 'ACC Sempro Lengkap',
+        bpiPrinciple: 'Parallelize',
+        message: `Kedua pembimbing menyetujui pengajuan Sempro (${actorName}); siap dijadwalkan Prodi.`,
+      });
+    } else {
+      db.prepare(
+        `UPDATE skripsi_cases SET stage_status = 'WAITING_GATEWAY', updated_at = ? WHERE id = ?`
+      ).run(nowIso(), caseId);
+
+      appendAuditLog(db, {
+        caseId,
+        actorRole: role,
+        actorName,
+        actionType: 'SEMPRO_ACC_PARTIAL',
+        bpmnElement: 'ACC Sempro',
+        bpiPrinciple: 'Parallelize',
+        message: `${actorName} menyetujui pengajuan Sempro; menunggu ACC pembimbing lainnya.`,
+      });
+    }
+
+    return getEnrichedCase(db, caseId);
+  }).immediate();
+}
+
+/**
+ * Prodi Batch Auto-Scheduler: Assign conflict-free rooms, dates, slots, and examiners
+ * after knowing all students ready for Sempro/Sidang.
+ */
+export function scheduleBatchExams(db, { jenis = 'ALL', startDate, sessionIds } = {}) {
+  return db.transaction(() => {
+    const normalizedJenis = String(jenis || 'ALL').toUpperCase();
+    if (!['ALL', 'SEMPRO', 'SIDANG'].includes(normalizedJenis)) {
+      throw new WorkflowError(422, "Filter jenis penjadwalan harus 'ALL', 'SEMPRO', atau 'SIDANG'");
+    }
+
+    const conditions = ["u.status = 'READY_TO_SCHEDULE'"];
+    const params = [];
+
+    if (normalizedJenis !== 'ALL') {
+      conditions.push('u.jenis = ?');
+      params.push(normalizedJenis);
+    }
+
+    if (Array.isArray(sessionIds) && sessionIds.length > 0) {
+      const cleanIds = sessionIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+      if (cleanIds.length > 0) {
+        conditions.push(`u.id IN (${cleanIds.map(() => '?').join(', ')})`);
+        params.push(...cleanIds);
+      }
+    }
+
+    const readyRows = db
+      .prepare(
+        `SELECT u.*, c.dosen_wali_id, c.dospem_lain_id, c.penguji_id
+         FROM ujian_sessions u
+         JOIN skripsi_cases c ON c.id = u.case_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY u.id ASC`
+      )
+      .all(...params);
+
+    if (readyRows.length === 0) {
+      throw new WorkflowError(422, 'Belum ada pendaftar ujian yang siap dijadwalkan');
+    }
+
+    let parsedStartDate;
+    let useExactStartDate = false;
+    if (startDate) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startDate).trim());
+      if (!match) {
+        throw new WorkflowError(422, 'Format tanggal mulai tidak valid (gunakan YYYY-MM-DD)');
+      }
+      parsedStartDate = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+      useExactStartDate = true;
+    }
+
+    const prodiName = getActorDisplayName(db, 'prodi', 'Koordinator Skripsi Prodi IF');
+    const scheduledSessions = [];
+
+    for (const row of readyRows) {
+      const scheduled = scheduleExam(db, {
+        caseId: row.case_id,
+        jenis: row.jenis,
+        pengujiId: row.penguji_id,
+        dosenWaliId: row.dosen_wali_id,
+        dospemLainId: row.dospem_lain_id,
+        startDate: parsedStartDate,
+        useExactStartDate,
+      });
+
+      db.prepare(
+        `UPDATE ujian_sessions
+         SET status = 'SCHEDULED',
+             tanggal = ?,
+             jam_slot = ?,
+             ruang = ?,
+             penguji_id = ?,
+             ketua_penguji_id = ?,
+             dp2_id = ?,
+             penguji_utama_id = ?,
+             penguji_anggota_id = ?
+         WHERE id = ?`
+      ).run(
+        scheduled.tanggal,
+        scheduled.jamSlot,
+        scheduled.ruang,
+        scheduled.pengujiId,
+        scheduled.ketua_penguji.id,
+        scheduled.dp2.id,
+        scheduled.penguji_utama.id,
+        scheduled.penguji_anggota.id,
+        row.id
+      );
+
+      db.prepare(
+        `UPDATE skripsi_cases
+         SET penguji_id = ?,
+             penguji_anggota_id = ?,
+             stage_status = 'WAITING_GATEWAY',
+             updated_at = ?
+         WHERE id = ?`
+      ).run(scheduled.pengujiId, scheduled.penguji_anggota.id, nowIso(), row.case_id);
+
+      appendAuditLog(db, {
+        caseId: row.case_id,
+        actorRole: 'prodi',
+        actorName: prodiName,
+        actionType: `${row.jenis}_BATCH_SCHEDULED`,
+        bpmnElement: `Penjadwalan Batch ${row.jenis}`,
+        bpiPrinciple: 'Automate',
+        message: `${row.jenis} (Percobaan #${row.attempt_no}) dijadwalkan oleh Prodi: ${scheduled.tanggal} ${scheduled.jamSlot} di ${scheduled.ruang}.`,
+        metadata: { sessionId: row.id, ...scheduled },
+      });
+
+      scheduledSessions.push({
+        sessionId: row.id,
+        caseId: row.case_id,
+        jenis: row.jenis,
+        ...scheduled,
+      });
+    }
+
+    return {
+      scheduledCount: scheduledSessions.length,
+      scheduledSessions,
+      cases: listEnrichedCases(db),
+    };
+  }).immediate();
 }
 
 function scheduledExam(db, caseId, jenis) {
@@ -1461,51 +1714,10 @@ export function validateSemproRevisi(db, caseId, payload) {
 }
 
 /**
- * Stage 7: Register Sidang enforcing Bebas Perpus === true && Plagiasi <= 20%, then auto-schedule.
+ * Stage 7: Register Sidang directly without Perpus/Plagiasi blocking -> enters Prodi scheduling queue.
  */
 export function registerSidang(db, caseId, fileMeta) {
-  const c = getCaseRowOrThrow(db, caseId);
-  assertCaseStage(c, 'SIDANG', ['ACTIVE', 'REWORK_REQUIRED', 'GATEWAY_BLOCKED']);
-
-  const ext = db
-    .prepare('SELECT * FROM external_student_records WHERE mahasiswa_id = ?')
-    .get(c.mahasiswa_id);
-  if (!ext) {
-    throw new WorkflowError(404, 'Rekam data Perpustakaan/Plagiasi mahasiswa tidak ditemukan');
-  }
-
-  const failures = [];
-  if (!ext.bebas_perpus) {
-    failures.push('Status Perpustakaan UTM belum Bebas Tanggungan');
-  }
-  if (Number(ext.plagiasi_pct) > 20) {
-    failures.push(`Skor plagiasi ${ext.plagiasi_pct}% melebihi batas maksimal 20%`);
-  }
-
-  if (failures.length > 0) {
-    db.prepare(
-      `UPDATE skripsi_cases SET stage_status = 'GATEWAY_BLOCKED', updated_at = ? WHERE id = ?`
-    ).run(nowIso(), caseId);
-
-    appendAuditLog(db, {
-      caseId,
-      actorRole: 'sistem',
-      actorName: getActorDisplayName(db, 'sistem', 'Admin Sistem SISRI UTM'),
-      actionType: 'SIDANG_GATEWAY_BLOCKED',
-      bpmnElement: 'Service Task: Cek Bebas Perpus & Plagiasi <= 20%',
-      bpiPrinciple: 'Control',
-      message: `Pendaftaran Sidang Skripsi ditolak otomatis: ${failures.join('; ')}.`,
-      metadata: { bebasPerpus: Boolean(ext.bebas_perpus), plagiasiPct: ext.plagiasi_pct },
-    });
-
-    throw new WorkflowError(422, failures.join('; '), {
-      bebasPerpus: Boolean(ext.bebas_perpus),
-      plagiasiPct: ext.plagiasi_pct,
-      reasons: failures,
-    });
-  }
-
-  return registerExamSession(db, caseId, 'SIDANG', fileMeta);
+  return submitExamRegistration(db, caseId, 'SIDANG', fileMeta, { requireAcc: false });
 }
 
 export function submitSidangResult(db, caseId, payload) {
@@ -1550,6 +1762,10 @@ export function uploadFinalDoc(db, caseId, fileMeta) {
          nilai_wali_sah = 0,
          nilai_dospem_sah = 0,
          nilai_penguji_sah = 0,
+         sah_dp1 = 0,
+         sah_dp2 = 0,
+         sah_penguji_utama = 0,
+         sah_penguji_anggota = 0,
          stage_status = 'WAITING_GATEWAY',
          updated_at = ?
      WHERE id = ?`

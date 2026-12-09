@@ -92,9 +92,9 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
       assert.ok(notFoundRes.body.error);
     });
 
-    it('GET /api/auth/actors returns 11 actors and 6 lecturers without leaking password_hash', async () => {
+    it('GET /api/auth/actors returns 12 actors and 6 lecturers without leaking password_hash', async () => {
       const res = await request(app).get('/api/auth/actors').expect(200);
-      assert.equal(res.body.actors.length, 11);
+      assert.equal(res.body.actors.length, 12);
       assert.equal(res.body.lecturers.length, 6);
 
       for (const actor of res.body.actors) {
@@ -229,7 +229,7 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
         .send({ jalur: 'Skripsi Reguler', posisi_dosen_wali: 'DP2', dospemLainId: 5, topik: 'Topik mahasiswa baru' }).expect(200);
       await request(app).post('/api/external/reset-demo').expect(200);
       const persisted = await request(app).get(`/api/skripsi/${initialCase.id}`).expect(200);
-      assert.equal(persisted.body.data.currentStage, 'API_VALIDATION');
+      assert.equal(persisted.body.data.currentStage, 'FORM_APPROVAL');
       assert.equal(persisted.body.data.topik, 'Topik mahasiswa baru');
 
       const login = await request(app).post('/api/auth/login')
@@ -243,7 +243,7 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
   describe('Skripsi Queries & Multipart PDF Upload Validation', () => {
     it('GET /api/skripsi and GET /api/skripsi/:id return canonical SkripsiCaseDTO shapes and validate IDs', async () => {
       const listRes = await request(app).get('/api/skripsi').expect(200);
-      assert.equal(listRes.body.cases.length, 3);
+      assert.equal(listRes.body.cases.length, 4);
 
       const filteredRes = await request(app)
         .get('/api/skripsi')
@@ -338,9 +338,17 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
     });
   });
 
-  describe('Stage 1 -> Stage 2 Gateway Block & Restore via External Simulator', () => {
-    it('blocks Stage 2 with HTTP 422 when SKS < 110 / KRS false / Perpus false, then passes HTTP 200 after restore', async () => {
-      // Initiate Reguler via JSON directly into API_VALIDATION
+  describe('Stage 1 Direct Progression Without SKS/KRS/Perpus Gate', () => {
+    it('advances directly to FORM_APPROVAL even when SKS/KRS/Perpus are 0/false and legacy validate-api auto-passes', async () => {
+      await request(app)
+        .patch('/api/external/simulator/1')
+        .send({
+          sksTotal: 80,
+          krsSkripsiAktif: false,
+          bebasPerpus: false,
+        })
+        .expect(200);
+
       const initRes = await request(app)
         .post('/api/skripsi/1/initiate')
         .send({
@@ -350,56 +358,9 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
           topik: 'Integrasi SIAKAD Berbasis REST API',
         })
         .expect(200);
-      assert.equal(initRes.body.data.currentStage, 'API_VALIDATION');
-
-      // Check initial external status
-      const statusBefore = await request(app).get('/api/external/status/1').expect(200);
-      assert.equal(statusBefore.body.external.sksTotal, 132);
-      assert.equal(statusBefore.body.external.krsSkripsiAktif, true);
-      assert.equal(statusBefore.body.external.bebasPerpus, true);
-
-      // Mutate external prerequisites to fail all 3 checks
-      const simFailRes = await request(app)
-        .patch('/api/external/simulator/1')
-        .send({
-          sksTotal: 105,
-          krsSkripsiAktif: false,
-          bebasPerpus: false,
-        })
-        .expect(200);
-      assert.equal(simFailRes.body.external.sksTotal, 105);
-      assert.equal(simFailRes.body.external.krsSkripsiAktif, false);
-      assert.equal(simFailRes.body.external.bebasPerpus, false);
-
-      // Stage 2 must return HTTP 422 GATEWAY_BLOCKED
-      const blockedRes = await request(app)
-        .post('/api/skripsi/1/validate-api')
-        .expect(422);
-      assert.ok(blockedRes.body.error);
-      assert.equal(blockedRes.body.missingPrerequisites.length, 3);
-      assert.equal(blockedRes.body.data.currentStage, 'API_VALIDATION');
-      assert.equal(blockedRes.body.data.stageStatus, 'GATEWAY_BLOCKED');
-
-      // Restore prerequisites via simulator
-      const simRestoreRes = await request(app)
-        .patch('/api/external/simulator/1')
-        .send({
-          sksTotal: 132,
-          krsSkripsiAktif: true,
-          bebasPerpus: true,
-        })
-        .expect(200);
-      assert.equal(simRestoreRes.body.external.sksTotal, 132);
-      assert.equal(simRestoreRes.body.external.krsSkripsiAktif, true);
-      assert.equal(simRestoreRes.body.external.bebasPerpus, true);
-
-      // Retry Stage 2 must now return HTTP 200 and advance to Stage 3
-      const passRes = await request(app)
-        .post('/api/skripsi/1/validate-api')
-        .expect(200);
-      assert.equal(passRes.body.data.apiValidation.validated, true);
-      assert.equal(passRes.body.data.currentStage, 'FORM_APPROVAL');
-      assert.equal(passRes.body.data.stageStatus, 'ACTIVE');
+      assert.equal(initRes.body.data.currentStage, 'FORM_APPROVAL');
+      assert.equal(initRes.body.data.stageStatus, 'ACTIVE');
+      assert.equal(initRes.body.data.apiValidation.validated, true);
     });
   });
 
@@ -426,13 +387,7 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
         .send({ actorName: 'Koordinator Skripsi Prodi IF' })
         .expect(200);
       assert.equal(mbkmApproved.body.data.mbkm.prodiApproved, true);
-      assert.equal(mbkmApproved.body.data.currentStage, 'API_VALIDATION');
-
-      // Stage 2: API Validation
-      const apiPass = await request(app)
-        .post('/api/skripsi/1/validate-api')
-        .expect(200);
-      assert.equal(apiPass.body.data.currentStage, 'FORM_APPROVAL');
+      assert.equal(mbkmApproved.body.data.currentStage, 'FORM_APPROVAL');
 
       // Stage 3: Form Terpadu (verify similarity block -> valid submit -> AND1 x2)
       const dupTitleRes = await request(app)
@@ -536,7 +491,7 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
       assert.equal(bab13Done.body.data.bab13.waliValid, true);
       assert.equal(bab13Done.body.data.bab13.dospemValid, true);
 
-      // Stage 5: Sempro register + result (lulus)
+      // Stage 5: Sempro submit (PENDING_ACC) -> ACC x2 (READY_TO_SCHEDULE) -> Batch schedule -> result
       const semproReg = await request(app)
         .post('/api/ujian/1/sempro/register')
         .attach('file', SAMPLE_PDF_BUFFER, {
@@ -546,9 +501,26 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
         .expect(200);
       assert.equal(semproReg.body.data.ujianSessions.length, 1);
       assert.equal(semproReg.body.data.ujianSessions[0].jenis, 'SEMPRO');
-      assert.equal(semproReg.body.data.ujianSessions[0].status, 'SCHEDULED');
+      assert.equal(semproReg.body.data.ujianSessions[0].status, 'PENDING_ACC');
+      assert.equal(semproReg.body.data.ujianSessions[0].tanggal, null);
 
-      const panel = semproReg.body.data.ujianSessions[0].majelis;
+      await panelPost('/api/ujian/1/sempro/acc', 'dp1')
+        .send({ role: 'dp1', approved: true })
+        .expect(200);
+      const semproAccDone = await panelPost('/api/ujian/1/sempro/acc', 'dp2')
+        .send({ role: 'dp2', approved: true })
+        .expect(200);
+      assert.equal(semproAccDone.body.data.ujianSessions[0].status, 'READY_TO_SCHEDULE');
+
+      const batchScheduled = await request(app)
+        .post('/api/ujian/schedule-batch')
+        .send({ jenis: 'SEMPRO' })
+        .expect(200);
+      assert.ok(batchScheduled.body.scheduledCount >= 1);
+
+      const case1AfterSchedule = await request(app).get('/api/skripsi/1').expect(200);
+      assert.equal(case1AfterSchedule.body.data.ujianSessions[0].status, 'SCHEDULED');
+      const panel = case1AfterSchedule.body.data.ujianSessions[0].majelis;
       assert.equal(panel.dp1.id, posisi === 'DP1' ? 4 : 5);
       assert.equal(panel.dp2.id, posisi === 'DP1' ? 5 : 4);
       assert.equal(new Set(Object.values(panel).map(({ id }) => id)).size, 4);
@@ -609,41 +581,10 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
         .expect(200);
       assert.equal(bab45Done.body.data.currentStage, 'SIDANG');
 
-      // Stage 7: Sidang register (plagiarism > 20% & bebasPerpus false 422 block -> fix -> 200) + PP7 result
+      // Stage 7: Sidang register works without Perpus/Plagiasi block -> READY_TO_SCHEDULE -> batch schedule
       await request(app)
         .patch('/api/external/simulator/1')
         .send({ plagiasiPct: 26, bebasPerpus: false })
-        .expect(200);
-
-      const uploadsCountBeforeBlockedSidang = fs.existsSync(UPLOADS_DIR)
-        ? fs.readdirSync(UPLOADS_DIR).length
-        : 0;
-
-      const sidangBlocked = await request(app)
-        .post('/api/ujian/1/sidang/register')
-        .attach('file', SAMPLE_PDF_BUFFER, {
-          filename: 'naskah_sidang_blocked.pdf',
-          contentType: 'application/pdf',
-        })
-        .expect(422);
-      assert.equal(sidangBlocked.body.plagiasiPct, 26);
-      assert.equal(sidangBlocked.body.bebasPerpus, false);
-      assert.equal(sidangBlocked.body.reasons.length, 2);
-      assert.match(sidangBlocked.body.error, /20%/);
-
-      // Verify Express error handler cleaned up the rejected upload file on disk
-      const uploadsCountAfterBlockedSidang = fs.existsSync(UPLOADS_DIR)
-        ? fs.readdirSync(UPLOADS_DIR).length
-        : 0;
-      assert.equal(uploadsCountAfterBlockedSidang, uploadsCountBeforeBlockedSidang);
-
-      const blockedCaseState = await request(app).get('/api/skripsi/1').expect(200);
-      assert.equal(blockedCaseState.body.data.stageStatus, 'GATEWAY_BLOCKED');
-
-      // Fix plagiarism <= 20% and register Sidang cleanly
-      await request(app)
-        .patch('/api/external/simulator/1')
-        .send({ plagiasiPct: 11, bebasPerpus: true })
         .expect(200);
 
       const sidangReg = await request(app)
@@ -653,10 +594,20 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
           contentType: 'application/pdf',
         })
         .expect(200);
-      const sidangSession = sidangReg.body.data.ujianSessions.find(
+      const sidangPending = sidangReg.body.data.ujianSessions.find(
         (s) => s.jenis === 'SIDANG'
       );
-      assert.ok(sidangSession);
+      assert.ok(sidangPending);
+      assert.equal(sidangPending.status, 'READY_TO_SCHEDULE');
+
+      await request(app)
+        .post('/api/ujian/schedule-batch')
+        .send({ jenis: 'SIDANG' })
+        .expect(200);
+      const case1WithSidang = await request(app).get('/api/skripsi/1').expect(200);
+      const sidangSession = case1WithSidang.body.data.ujianSessions.find(
+        (s) => s.jenis === 'SIDANG'
+      );
       assert.equal(sidangSession.status, 'SCHEDULED');
 
       // PP7: Missing one of the four mandatory draft grades must return HTTP 422
@@ -756,9 +707,9 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
         auditCase1Res.body.logs.some((log) => log.actionType === 'GRADE_AND6_SYNCED')
       );
 
-      // Reset demo restores initial 3 cases cleanly
+      // Reset demo restores initial 4 cases cleanly
       const resetRes = await request(app).post('/api/external/reset-demo').expect(200);
-      assert.equal(resetRes.body.cases.length, 3);
+      assert.equal(resetRes.body.cases.length, 4);
       const resetCase1 = resetRes.body.cases.find((c) => c.id === 1);
       assert.equal(resetCase1.currentStage, 'INITIATION');
       assert.equal(resetCase1.stageStatus, 'ACTIVE');
@@ -770,7 +721,18 @@ describe('SISRI To-Be Backend HTTP API Integration Tests (Supertest + Temp SQLit
     });
 
     it('handles Sempro & Sidang revision loops (AND3, AND5) and rejects bypassing AND6 over HTTP', async () => {
-      // Seeded Case 2 (SEMPRO): revisi -> upload revisi -> AND3 (penguji + dosen_wali) -> BAB45_RESEARCH
+      // Seeded Case 2 (SEMPRO PENDING_ACC): ACC x2 -> batch schedule -> revisi -> upload revisi -> AND3 -> BAB45_RESEARCH
+      await panelPost('/api/ujian/2/sempro/acc', 'dp1')
+        .send({ role: 'dp1', approved: true })
+        .expect(200);
+      await panelPost('/api/ujian/2/sempro/acc', 'dp2')
+        .send({ role: 'dp2', approved: true })
+        .expect(200);
+      await request(app)
+        .post('/api/ujian/schedule-batch')
+        .send({ jenis: 'SEMPRO' })
+        .expect(200);
+
       await panelPost('/api/ujian/2/sempro/result')
         .send({
           keputusan: 'revisi',

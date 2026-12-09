@@ -44,7 +44,7 @@ export function backfillExamPanels(db) {
     UPDATE ujian_sessions
     SET ketua_penguji_id = (SELECT dp1_id FROM skripsi_cases WHERE id = case_id),
         dp2_id = (SELECT dp2_id FROM skripsi_cases WHERE id = case_id),
-        penguji_utama_id = penguji_id,
+        penguji_utama_id = CASE WHEN status IN ('SCHEDULED', 'LULUS', 'REVISI', 'MENGULANG', 'COMPLETED') THEN COALESCE(penguji_utama_id, penguji_id) ELSE penguji_utama_id END,
         rev_dp1_ok = CASE (SELECT posisi_dosen_wali FROM skripsi_cases WHERE id = case_id)
           WHEN 'DP2' THEN dospem_rev_ok ELSE wali_rev_ok END,
         rev_dp2_ok = CASE (SELECT posisi_dosen_wali FROM skripsi_cases WHERE id = case_id)
@@ -62,9 +62,10 @@ export function backfillExamPanels(db) {
         AND id IS NOT s.penguji_utama_id AND id IS NOT s.ketua_penguji_id AND id IS NOT s.dp2_id
       ORDER BY id LIMIT 1
     )
-    WHERE penguji_anggota_id IS NULL;
+    WHERE penguji_anggota_id IS NULL
+      AND status IN ('SCHEDULED', 'LULUS', 'REVISI', 'MENGULANG', 'COMPLETED');
     UPDATE skripsi_cases AS c
-    SET penguji_anggota_id = (SELECT penguji_anggota_id FROM ujian_sessions WHERE case_id = c.id ORDER BY id DESC LIMIT 1)
+    SET penguji_anggota_id = (SELECT penguji_anggota_id FROM ujian_sessions WHERE case_id = c.id AND penguji_anggota_id IS NOT NULL ORDER BY id DESC LIMIT 1)
     WHERE penguji_anggota_id IS NULL;
   `);
   assignCaseExaminers(db);

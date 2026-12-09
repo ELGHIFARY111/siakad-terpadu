@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import {
+  accSempro,
   registerSempro,
   registerSidang,
+  scheduleBatchExams,
   submitSemproResult,
   submitExamEvaluation,
   submitSidangResult,
@@ -22,13 +24,36 @@ import { parsePositiveInt } from '../utils/httpHelpers.js';
 export function createUjianRouter(db) {
   const router = Router();
 
+  router.post('/schedule-batch', (req, res) => {
+    const result = scheduleBatchExams(db, req.body || {});
+    return res.json({
+      message: `${result.scheduledCount} sesi ujian berhasil dijadwalkan bebas bentrok oleh Prodi.`,
+      ...result,
+    });
+  });
+
   router.post('/:caseId/sempro/register', requiredPdfUpload('file'), (req, res) => {
     const caseId = parsePositiveInt(req.params.caseId, 'Case ID');
     const data = registerSempro(db, caseId, toFileMeta(req.file));
     return res.json({
-      message: 'Pendaftaran Seminar Proposal berhasil dan jadwal bebas bentrok dibuat otomatis.',
+      message: 'Pengajuan Seminar Proposal dikirim dan menunggu ACC Pembimbing sebelum dijadwalkan Prodi.',
       data,
     });
+  });
+
+  router.post('/:caseId/sempro/acc', (req, res) => {
+    const caseId = parsePositiveInt(req.params.caseId, 'Case ID');
+    const data = accSempro(db, caseId, { ...req.body, actorId: sessionActorId(req) });
+    const latest = [...(data.ujianSessions || [])]
+      .reverse()
+      .find((s) => s.jenis === 'SEMPRO');
+    let message = 'Persetujuan ACC Sempro dicatat; menunggu pembimbing lainnya.';
+    if (latest?.status === 'READY_TO_SCHEDULE') {
+      message = 'Pengajuan Sempro telah di-ACC penuh dan masuk antrean penjadwalan Prodi.';
+    } else if (latest?.status === 'REJECTED_ACC') {
+      message = 'Pengajuan Sempro dikembalikan kepada mahasiswa untuk perbaikan.';
+    }
+    return res.json({ message, data });
   });
 
   router.post('/:caseId/sempro/result', (req, res) => {
@@ -65,7 +90,7 @@ export function createUjianRouter(db) {
     const caseId = parsePositiveInt(req.params.caseId, 'Case ID');
     const data = registerSidang(db, caseId, toFileMeta(req.file));
     return res.json({
-      message: 'Pendaftaran Sidang Skripsi lolos Perpus/Plagiasi dan dijadwalkan otomatis.',
+      message: 'Pendaftaran Sidang Skripsi diterima dan masuk antrean penjadwalan Prodi.',
       data,
     });
   });

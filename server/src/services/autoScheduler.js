@@ -20,15 +20,21 @@ function formatIsoDate(date) {
  * @param {number} [count]
  * @returns {string[]}
  */
-export function getCandidateWeekdays(baseDate = new Date(), count = 30) {
+export function getCandidateWeekdays(baseDate = new Date(), count = 30, skipInitialWeekdays = 5) {
   const cursor = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
   let weekdaysFound = 0;
 
-  while (weekdaysFound < 5) {
-    cursor.setDate(cursor.getDate() + 1);
-    const day = cursor.getDay();
-    if (day !== 0 && day !== 6) {
-      weekdaysFound += 1;
+  if (skipInitialWeekdays > 0) {
+    while (weekdaysFound < skipInitialWeekdays) {
+      cursor.setDate(cursor.getDate() + 1);
+      const day = cursor.getDay();
+      if (day !== 0 && day !== 6) {
+        weekdaysFound += 1;
+      }
+    }
+  } else {
+    while (cursor.getDay() === 0 || cursor.getDay() === 6) {
+      cursor.setDate(cursor.getDate() + 1);
     }
   }
 
@@ -68,7 +74,7 @@ function hasLecturerOverlap(targetIds, sessionRow) {
  */
 export function scheduleExam(
   db,
-  { caseId, jenis, pengujiId, dosenWaliId, dospemLainId, startDate = new Date() }
+  { caseId, jenis, pengujiId, dosenWaliId, dospemLainId, startDate = new Date(), useExactStartDate = false }
 ) {
   const caseRow = caseId == null ? null : db.prepare(
     'SELECT dp1_id, dp2_id FROM skripsi_cases WHERE id = ?'
@@ -93,7 +99,7 @@ export function scheduleExam(
     )
     .all();
 
-  const candidateDates = getCandidateWeekdays(startDate, 40);
+  const candidateDates = getCandidateWeekdays(startDate, 40, useExactStartDate ? 0 : 5);
 
   for (const tanggal of candidateDates) {
     for (const jamSlot of CANDIDATE_SLOTS) {

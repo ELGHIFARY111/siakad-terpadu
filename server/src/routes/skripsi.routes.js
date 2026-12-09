@@ -55,8 +55,10 @@ export function createSkripsiRouter(db) {
     const data = initiateStage1(db, caseId, payload);
     const message =
       data.jalur === 'MBKM Riset'
-        ? 'Laporan konversi MBKM lolos rubrik otomatis; menunggu pengesahan 1-Klik Prodi.'
-        : 'Inisiasi jalur Reguler berhasil; masuk tahap Validasi API Prasyarat.';
+        ? 'Laporan konversi MBKM diajukan; menunggu pengesahan 1-Klik Prodi.'
+        : data.formApproval?.submitted
+          ? 'Pengajuan skripsi berhasil dikirim untuk persetujuan pembimbing.'
+          : 'Inisiasi jalur Reguler berhasil; silakan lengkapi pengajuan judul.';
     return res.json({ message, data });
   });
 
@@ -64,7 +66,7 @@ export function createSkripsiRouter(db) {
     const caseId = parsePositiveInt(req.params.id, 'Case ID');
     const data = approveMbkmProdi(db, caseId, req.body);
     return res.json({
-      message: 'Ekuivalensi MBKM Riset disahkan oleh Prodi; lanjut ke Validasi API.',
+      message: 'Ekuivalensi MBKM Riset disahkan oleh Prodi; langsung lanjut ke Persetujuan Judul.',
       data,
     });
   });
